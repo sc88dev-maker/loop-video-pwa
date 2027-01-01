@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="影片循環">
+  <title>影片循環播放器</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main id="app">
+    <section id="stage" aria-label="影片播放區">
+      <video id="player" playsinline preload="metadata"></video>
+
+      <div id="emptyState">
+        <div class="empty-icon" aria-hidden="true">▶</div>
+        <h1>影片循環播放器</h1>
+        <p>從 iPhone「照片」或「檔案」多選影片，<br>即可單支循環、清單循環或滑動切換。</p>
+        <button id="emptyImportBtn" class="primary-btn" type="button">選擇影片</button>
+        <p class="hint">影片只在本機播放，不會上傳。</p>
+      </div>
+
+      <button id="soundBtn" class="sound-btn hidden" type="button">點一下開啟聲音</button>
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+      <div id="swipeHint" class="swipe-hint hidden">左右滑動切換影片</div>
+    </section>
+
+    <section id="controlPanel" aria-label="播放控制">
+      <div id="nowPlaying">
+        <div id="nowTitle">尚未選擇影片</div>
+        <div id="nowMeta">0 支影片</div>
+      </div>
+
+      <div class="progress-row">
+        <span id="currentTime">0:00</span>
+        <input id="seekBar" type="range" min="0" max="1000" value="0" step="1" aria-label="播放進度">
+        <span id="durationTime">0:00</span>
+      </div>
+
+      <div class="transport-row">
+        <button id="prevBtn" class="round-btn" type="button" aria-label="上一支">⏮</button>
+        <button id="playBtn" class="play-btn" type="button" aria-label="播放或暫停">▶</button>
+        <button id="nextBtn" class="round-btn" type="button" aria-label="下一支">⏭</button>
+      </div>
+
+      <div class="mode-row" role="group" aria-label="播放模式">
+        <button type="button" class="mode-btn" data-mode="single">單支循環</button>
+        <button type="button" class="mode-btn active" data-mode="playlist">清單循環</button>
+        <button type="button" class="mode-btn" data-mode="manual">手動滑動</button>
+      </div>
+
+      <div class="tool-row">
+        <button id="importBtn" type="button">＋ 加入影片</button>
+        <button id="playlistBtn" type="button">播放清單</button>
+        <button id="muteBtn" type="button">靜音</button>
+        <button id="fitBtn" type="button">填滿畫面</button>
+        <button id="fullscreenBtn" type="button">全螢幕</button>
+      </div>
+
+      <div id="installHint" class="install-hint hidden">
+        放到主畫面：Safari 下方「分享」→「加入主畫面」。
+      </div>
+    </section>
+
+    <section id="playlistSheet" class="sheet hidden" aria-label="播放清單">
+      <div class="sheet-header">
+        <div>
+          <h2>播放清單</h2>
+          <p id="playlistSummary">0 支影片</p>
+        </div>
+        <button id="closePlaylistBtn" class="close-btn" type="button" aria-label="關閉播放清單">✕</button>
+      </div>
+
+      <label class="persist-row">
+        <input id="persistToggle" type="checkbox">
+        <span>
+          <strong>保存影片到本機</strong>
+          <small id="persistNote">下次開啟免重選；會在 iPhone 內複製一份並占用容量。</small>
+        </span>
+      </label>
+
+      <div class="playlist-actions">
+        <button id="sortBtn" type="button">依檔名排序</button>
+        <button id="clearBtn" type="button" class="danger">清除全部</button>
+      </div>
+
+      <ol id="playlistItems"></ol>
+    </section>
+
+    <input id="fileInput" type="file" accept="video/*,.mp4,.mov,.m4v,.webm" multiple hidden>
+  </main>
+  <script src="./app.js" defer></script>
+</body>
+</html>
