@@ -12,19 +12,22 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=5">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <main id="app">
     <section id="stage" aria-label="影片播放區">
       <video id="player" playsinline preload="metadata"></video>
+      <div id="ytWrap" class="embed-wrap hidden"><div id="ytPlayer"></div></div>
+      <div id="fbWrap" class="embed-wrap hidden"></div>
 
       <div id="emptyState">
         <div class="empty-icon" aria-hidden="true">▶</div>
         <h1>影片循環播放器</h1>
         <p>從 iPhone「照片」或「檔案」多選影片，<br>即可單支循環、清單循環或滑動切換。</p>
         <button id="emptyImportBtn" class="primary-btn" type="button">選擇影片</button>
-        <p class="hint">影片只在本機播放，不會上傳。</p>
+        <button id="emptyLinkBtn" class="primary-btn secondary-btn" type="button">加入 YouTube／Facebook 連結</button>
+        <p class="hint">本機影片只在本機播放，不會上傳；連結影片由 YouTube／Facebook 串流。</p>
       </div>
 
       <button id="soundBtn" class="sound-btn hidden" type="button">點一下開啟聲音</button>
@@ -60,7 +63,8 @@
       </div>
 
       <div class="tool-row">
-        <button id="importBtn" type="button">＋ 加入影片</button>
+        <button id="importBtn" type="button">＋ 影片</button>
+        <button id="linkBtn" type="button">＋ 連結</button>
         <button id="playlistBtn" type="button">播放清單</button>
         <button id="fitBtn" type="button">填滿畫面</button>
         <button id="fullscreenBtn" type="button">全螢幕</button>
@@ -98,8 +102,21 @@
       <ol id="playlistItems"></ol>
     </section>
 
+    <section id="linkSheet" class="sheet hidden" aria-label="加入連結">
+      <div class="sheet-header">
+        <div>
+          <h2>加入影片連結</h2>
+          <p>貼上 YouTube 或 Facebook 公開影片連結，可一次貼多個（每行一個）。</p>
+        </div>
+        <button id="closeLinkBtn" class="close-btn" type="button" aria-label="關閉">✕</button>
+      </div>
+      <textarea id="linkInput" rows="5" placeholder="https://www.youtube.com/watch?v=...&#10;https://www.facebook.com/.../videos/..."></textarea>
+      <p class="hint">Facebook 只支援公開影片；好友限定、私人或社團影片無法嵌入播放。連結只存在這支手機的播放清單，不下載影片。</p>
+      <button id="addLinkBtn" class="primary-btn" type="button">加入播放清單</button>
+    </section>
+
     <input id="fileInput" type="file" accept="video/*,.mp4,.mov,.m4v,.webm" multiple hidden>
   </main>
-  <script src="./app.js?v=5" defer></script>
+  <script src="./app.js?v=6" defer></script>
 </body>
 </html>

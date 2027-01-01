@@ -460,3 +460,32 @@ body.panel-collapsed .swipe-hint { bottom: 52px; }
   .transport-row .mute-btn { width: 42px; height: 42px; font-size: 18px; }
   .transport-spacer { width: 42px; }
 }
+
+/* ---------- v6：YouTube／Facebook 嵌入與加入連結 ---------- */
+.embed-wrap {
+  position: absolute;
+  inset: 0;
+  background: #000;
+}
+.embed-wrap iframe,
+.embed-wrap .fb-video,
+.embed-wrap .fb-video iframe {
+  width: 100% !important;
+  height: 100% !important;
+}
+#ytPlayer { width: 100%; height: 100%; }
+.secondary-btn { margin-top: 10px; background: var(--panel-2, #1b2230); color: var(--text); }
+.tool-row { grid-template-columns: repeat(5, 1fr); }
+.tool-row button { font-size: 14px; padding: 12px 2px; }
+#linkInput {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: rgba(255,255,255,0.04);
+  color: var(--text);
+  padding: 12px;
+  font-size: 15px;
+  margin: 12px 0;
+}
+#linkSheet .primary-btn { width: 100%; }

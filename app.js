@@ -42,8 +42,48 @@ function shouldCollapsePanel(deltaY, elapsedMs) {
   return deltaY >= 28 && velocity >= 0.45;
 }
 
+function parseYouTubeId(input) {
+  const text = String(input || "").trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(text)) return text;
+  let url;
+  try { url = new URL(text); } catch (_) { return null; }
+  const host = url.hostname.replace(/^www\.|^m\./, "");
+  if (host === "youtu.be") {
+    const id = url.pathname.split("/").filter(Boolean)[0] || "";
+    return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+  }
+  if (host === "youtube.com" || host === "music.youtube.com" || host === "youtube-nocookie.com") {
+    const v = url.searchParams.get("v");
+    if (v && /^[A-Za-z0-9_-]{11}$/.test(v)) return v;
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (["shorts", "live", "embed", "v"].includes(parts[0]) && /^[A-Za-z0-9_-]{11}$/.test(parts[1] || "")) return parts[1];
+  }
+  return null;
+}
+
+function parseFacebookUrl(input) {
+  const text = String(input || "").trim();
+  let url;
+  try { url = new URL(text); } catch (_) { return null; }
+  const host = url.hostname.replace(/^www\.|^m\.|^mbasic\./, "");
+  if (host === "fb.watch") return url.href;
+  if (host !== "facebook.com") return null;
+  if (/\/videos\//.test(url.pathname) || /\/reel\//.test(url.pathname) || /\/watch\/?$/.test(url.pathname) || url.searchParams.get("v")) {
+    return url.href;
+  }
+  return null;
+}
+
+function parseLinkItem(input) {
+  const ytId = parseYouTubeId(input);
+  if (ytId) return { kind: "youtube", videoId: ytId, link: `https://www.youtube.com/watch?v=${ytId}` };
+  const fbUrl = parseFacebookUrl(input);
+  if (fbUrl) return { kind: "facebook", link: fbUrl };
+  return null;
+}
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { wrapIndex, nextIndexForMode, formatTime, formatBytes, shouldCollapsePanel };
+  module.exports = { wrapIndex, nextIndexForMode, formatTime, formatBytes, shouldCollapsePanel, parseYouTubeId, parseFacebookUrl, parseLinkItem };
 }
 
 /* ---------- 瀏覽器端 ---------- */
@@ -69,6 +109,13 @@ if (typeof document !== "undefined") {
     toastTimer: null,
     wakeLock: null,
     panelCollapsed: false,
+    muted: false,
+    playing: false,
+    ytPlayer: null,
+    ytReady: null,
+    fbPlayer: null,
+    fbSdkReady: null,
+    progressTimer: null,
   };
   if (!["single", "playlist", "manual"].includes(state.mode)) state.mode = "playlist";
 
@@ -137,7 +184,7 @@ if (typeof document !== "undefined") {
   async function persistIfEnabled() {
     if (!state.persist) return;
     try {
-      await idbReplaceAll(state.items);
+      await idbReplaceAll(state.items.filter((i) => i.kind === "local"));
       await updatePersistNote();
     } catch (err) {
       showToast(`保存到本機失敗：${err && err.message ? err.message : "容量可能不足"}。影片仍可本次播放。`);
@@ -176,14 +223,15 @@ if (typeof document !== "undefined") {
     const item = currentItem();
     emptyState.classList.toggle("hidden", state.items.length > 0);
     $("nowTitle").textContent = item ? item.name : "尚未選擇影片";
+    const linkCount = state.items.filter((i) => i.kind !== "local").length;
     $("nowMeta").textContent = state.items.length
-      ? `第 ${state.currentIndex + 1} / ${state.items.length} 支・共 ${formatBytes(totalSize())}・${modeLabel(state.mode)}`
+      ? `第 ${state.currentIndex + 1} / ${state.items.length} 支・${linkCount ? `${linkCount} 支連結・` : ""}本機 ${formatBytes(totalSize())}・${modeLabel(state.mode)}`
       : "0 支影片";
-    playBtn.textContent = player.paused ? "▶" : "⏸";
-    $("muteBtn").textContent = player.muted ? "🔇" : "🔊";
-    $("muteBtn").setAttribute("aria-label", player.muted ? "開啟聲音" : "靜音");
-    $("muteBtn").title = player.muted ? "開啟聲音" : "靜音";
-    $("muteBtn").classList.toggle("active", player.muted);
+    playBtn.textContent = isPlaying() ? "⏸" : "▶";
+    $("muteBtn").textContent = state.muted ? "🔇" : "🔊";
+    $("muteBtn").setAttribute("aria-label", state.muted ? "開啟聲音" : "靜音");
+    $("muteBtn").title = state.muted ? "開啟聲音" : "靜音";
+    $("muteBtn").classList.toggle("active", state.muted);
     $("fitBtn").textContent = state.fitCover ? "完整顯示" : "填滿畫面";
     player.classList.toggle("fit-cover", state.fitCover);
     document.querySelectorAll(".mode-btn").forEach((btn) => {
@@ -309,7 +357,7 @@ if (typeof document !== "undefined") {
   function renderPlaylist() {
     const list = $("playlistItems");
     $("playlistSummary").textContent = state.items.length
-      ? `${state.items.length} 支影片・共 ${formatBytes(totalSize())}`
+      ? `${state.items.length} 支影片・本機 ${formatBytes(totalSize())}`
       : "0 支影片";
     list.innerHTML = "";
     if (!state.items.length) {
@@ -325,7 +373,7 @@ if (typeof document !== "undefined") {
 
       const indexEl = document.createElement("div");
       indexEl.className = "index";
-      indexEl.textContent = index === state.currentIndex && !player.paused ? "▶" : String(index + 1);
+      indexEl.textContent = index === state.currentIndex && isPlaying() ? "▶" : String(index + 1);
 
       const main = document.createElement("div");
       const name = document.createElement("div");
@@ -334,9 +382,9 @@ if (typeof document !== "undefined") {
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = [
-        formatBytes(item.size),
+        item.kind === "youtube" ? "YouTube 連結" : item.kind === "facebook" ? "Facebook 公開影片" : formatBytes(item.size),
         item.duration ? formatTime(item.duration) : null,
-        item.unplayable ? "此格式無法播放" : null,
+        item.unplayable ? "無法播放（可能禁止嵌入或非公開）" : null,
       ].filter(Boolean).join("・");
       main.append(name, meta);
       main.addEventListener("click", () => {
@@ -355,40 +403,308 @@ if (typeof document !== "undefined") {
     });
   }
 
-  /* ----- 播放核心 ----- */
-  async function tryPlay() {
-    if (!currentItem()) return;
+  /* ----- 播放核心（本機／YouTube／Facebook 公開影片） ----- */
+  function isPlaying() {
+    const item = currentItem();
+    if (!item) return false;
+    if (item.kind === "local") return !player.paused;
+    return state.playing;
+  }
+
+  function applyMute() {
+    player.muted = state.muted;
+    if (state.ytPlayer && state.ytPlayer.mute) {
+      if (state.muted) state.ytPlayer.mute(); else state.ytPlayer.unMute();
+    }
+    if (state.fbPlayer) {
+      try { if (state.muted) state.fbPlayer.mute(); else state.fbPlayer.unmute(); } catch (_) {}
+    }
+  }
+
+  function pauseAllExcept(kind) {
+    if (kind !== "local" && !player.paused) player.pause();
+    if (kind !== "youtube" && state.ytPlayer && state.ytPlayer.pauseVideo) {
+      try { state.ytPlayer.pauseVideo(); } catch (_) {}
+    }
+    if (kind !== "facebook" && state.fbPlayer) {
+      try { state.fbPlayer.pause(); } catch (_) {}
+    }
+    if (kind !== "local") state.playing = state.playing && currentItem() && currentItem().kind === kind;
+  }
+
+  function handleEnded() {
+    if (!state.items.length) return;
+    state.playing = false;
+    const next = nextIndexForMode(state.mode, state.currentIndex, state.items.length);
+    if (state.mode === "manual") {
+      render();
+      showToast("已播完，左右滑動或按下一支切換。", 2600);
+      return;
+    }
+    if (next === state.currentIndex) {
+      seekCurrentTo(0);
+      playCurrent();
+    } else {
+      playAt(next, { autoplay: true });
+    }
+  }
+
+  function handleEmbedError(message) {
+    const item = currentItem();
+    if (!item) return;
+    item.unplayable = true;
+    state.playing = false;
+    state.consecutiveErrors += 1;
+    render();
+    if (state.consecutiveErrors >= state.items.length) {
+      showToast(message, 6000);
+      return;
+    }
+    showToast(`${message}已跳到下一支。`, 4200);
+    if (state.mode !== "manual" && state.items.length > 1) {
+      setTimeout(() => step(1), 600);
+    }
+  }
+
+  /* YouTube 官方嵌入播放器 */
+  function ensureYouTube() {
+    if (state.ytReady) return state.ytReady;
+    state.ytReady = new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("YouTube 播放器載入逾時")), 15000);
+      window.onYouTubeIframeAPIReady = () => {
+        state.ytPlayer = new window.YT.Player("ytPlayer", {
+          width: "100%",
+          height: "100%",
+          playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
+          events: {
+            onReady: () => { clearTimeout(timeout); applyMute(); resolve(state.ytPlayer); },
+            onStateChange: (event) => {
+              const item = currentItem();
+              if (!item || item.kind !== "youtube") return;
+              if (event.data === window.YT.PlayerState.PLAYING) {
+                state.playing = true;
+                state.consecutiveErrors = 0;
+                const data = state.ytPlayer.getVideoData && state.ytPlayer.getVideoData();
+                if (data && data.title) item.name = data.title;
+                item.duration = state.ytPlayer.getDuration() || item.duration;
+                requestWakeLock();
+              } else if (event.data === window.YT.PlayerState.PAUSED) {
+                state.playing = false;
+              } else if (event.data === window.YT.PlayerState.ENDED) {
+                handleEnded();
+                return;
+              }
+              render();
+            },
+            onError: () => {
+              const item = currentItem();
+              if (item && item.kind === "youtube") {
+                handleEmbedError("這支 YouTube 影片無法嵌入播放（上傳者禁止嵌入、私人或地區限制）。");
+              }
+            },
+          },
+        });
+      };
+      const script = document.createElement("script");
+      script.src = "https://www.youtube.com/iframe_api";
+      script.onerror = () => { clearTimeout(timeout); reject(new Error("YouTube 播放器載入失敗")); };
+      document.head.appendChild(script);
+    });
+    return state.ytReady;
+  }
+
+  /* Facebook 官方嵌入播放器（只支援公開影片） */
+  function ensureFacebookSdk() {
+    if (state.fbSdkReady) return state.fbSdkReady;
+    state.fbSdkReady = new Promise((resolve, reject) => {
+      if (window.FB) { resolve(window.FB); return; }
+      const timeout = setTimeout(() => reject(new Error("Facebook 播放器載入逾時")), 15000);
+      window.fbAsyncInit = () => {
+        window.FB.init({ xfbml: true, version: "v21.0" });
+        clearTimeout(timeout);
+        resolve(window.FB);
+      };
+      const script = document.createElement("script");
+      script.async = true;
+      script.defer = true;
+      script.crossOrigin = "anonymous";
+      script.src = "https://connect.facebook.net/zh_TW/sdk.js";
+      script.onerror = () => { clearTimeout(timeout); reject(new Error("Facebook 播放器載入失敗")); };
+      document.head.appendChild(script);
+    });
+    return state.fbSdkReady;
+  }
+
+  async function loadFacebook(item, autoplay) {
+    const wrap = $("fbWrap");
+    wrap.innerHTML = "";
+    state.fbPlayer = null;
+    const div = document.createElement("div");
+    div.className = "fb-video";
+    div.dataset.href = item.link;
+    div.dataset.width = "auto";
+    div.dataset.allowfullscreen = "true";
+    div.dataset.autoplay = "false";
+    div.dataset.showText = "false";
+    wrap.appendChild(div);
     try {
-      await player.play();
-      soundBtn.classList.add("hidden");
+      const FB = await ensureFacebookSdk();
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        FB.Event.subscribe("xfbml.ready", (msg) => {
+          if (msg.type === "video" && msg.instance) {
+            state.fbPlayer = msg.instance;
+            state.fbPlayer.subscribe("startedPlaying", () => {
+              if (currentItem() === item) { state.playing = true; state.consecutiveErrors = 0; render(); requestWakeLock(); }
+            });
+            state.fbPlayer.subscribe("paused", () => {
+              if (currentItem() === item) { state.playing = false; render(); }
+            });
+            state.fbPlayer.subscribe("finishedPlaying", () => {
+              if (currentItem() === item) handleEnded();
+            });
+            state.fbPlayer.subscribe("error", () => {
+              if (currentItem() === item) handleEmbedError("這支 Facebook 影片無法嵌入播放（只支援公開影片）。");
+            });
+            applyMute();
+            item.duration = state.fbPlayer.getDuration() || item.duration;
+            if (autoplay && currentItem() === item) {
+              try { state.fbPlayer.play(); } catch (_) {}
+            }
+            finish();
+          }
+        });
+        FB.XFBML.parse(wrap);
+        setTimeout(finish, 8000);
+      });
+      if (!state.fbPlayer && currentItem() === item) {
+        showToast("Facebook 播放器未就緒：只支援公開影片，非公開或 Reels 連結可能無法播放。可點畫面上的 Facebook 播放鍵試試。", 6000);
+      }
     } catch (_) {
-      // iOS：有聲自動播放被擋時，先靜音播，並提供一鍵開聲音。
-      if (!player.muted) {
-        player.muted = true;
-        try {
-          await player.play();
-          soundBtn.classList.remove("hidden");
-        } catch (__) {
+      if (currentItem() === item) showToast("Facebook 播放器載入失敗，請確認網路後再試。", 5000);
+    }
+    render();
+  }
+
+  async function playCurrent() {
+    const item = currentItem();
+    if (!item) return;
+    applyMute();
+    if (item.kind === "local") {
+      try {
+        await player.play();
+        soundBtn.classList.add("hidden");
+      } catch (_) {
+        if (!state.muted) {
+          state.muted = true;
+          applyMute();
+          try {
+            await player.play();
+            soundBtn.classList.remove("hidden");
+          } catch (__) {
+            showToast("請點播放鍵開始播放。");
+          }
+        } else {
           showToast("請點播放鍵開始播放。");
         }
+      }
+    } else if (item.kind === "youtube") {
+      try {
+        const yt = await ensureYouTube();
+        if (currentItem() !== item) return;
+        applyMute();
+        yt.playVideo();
+      } catch (_) {
+        handleEmbedError("YouTube 播放器載入失敗。");
+      }
+    } else if (item.kind === "facebook") {
+      if (state.fbPlayer) {
+        try { state.fbPlayer.play(); } catch (_) {}
       } else {
-        showToast("請點播放鍵開始播放。");
+        loadFacebook(item, true);
       }
     }
     render();
+  }
+
+  function pauseCurrent() {
+    const item = currentItem();
+    if (!item) return;
+    if (item.kind === "local") player.pause();
+    else if (item.kind === "youtube" && state.ytPlayer) state.ytPlayer.pauseVideo();
+    else if (item.kind === "facebook" && state.fbPlayer) { try { state.fbPlayer.pause(); } catch (_) {} }
+    state.playing = false;
+    render();
+  }
+
+  function seekCurrentTo(seconds) {
+    const item = currentItem();
+    if (!item) return;
+    if (item.kind === "local") {
+      if (Number.isFinite(player.duration)) player.currentTime = Math.max(0, Math.min(player.duration, seconds));
+    } else if (item.kind === "youtube" && state.ytPlayer) {
+      state.ytPlayer.seekTo(seconds, true);
+    } else if (item.kind === "facebook" && state.fbPlayer) {
+      try { state.fbPlayer.seek(seconds); } catch (_) {}
+    }
+  }
+
+  function currentPosition() {
+    const item = currentItem();
+    if (!item) return { time: 0, duration: 0 };
+    if (item.kind === "local") return { time: player.currentTime || 0, duration: player.duration || 0 };
+    if (item.kind === "youtube" && state.ytPlayer && state.ytPlayer.getCurrentTime) {
+      return { time: state.ytPlayer.getCurrentTime() || 0, duration: state.ytPlayer.getDuration() || 0 };
+    }
+    if (item.kind === "facebook" && state.fbPlayer) {
+      try { return { time: state.fbPlayer.getCurrentPosition() || 0, duration: state.fbPlayer.getDuration() || 0 }; } catch (_) {}
+    }
+    return { time: 0, duration: item.duration || 0 };
+  }
+
+  function startProgressTimer() {
+    clearInterval(state.progressTimer);
+    state.progressTimer = setInterval(() => {
+      const item = currentItem();
+      if (!item || item.kind === "local") return;
+      const { time, duration } = currentPosition();
+      if (duration > 0) {
+        seekBar.value = String(Math.round((time / duration) * 1000));
+        $("durationTime").textContent = formatTime(duration);
+      }
+      $("currentTime").textContent = formatTime(time);
+    }, 500);
   }
 
   function loadAt(index) {
     const item = state.items[index];
     if (!item) return false;
     state.currentIndex = index;
-    if (player.src !== item.url) {
-      player.src = item.url;
-      player.load();
+    state.playing = false;
+    pauseAllExcept(item.kind);
+    player.classList.toggle("hidden", item.kind !== "local");
+    $("ytWrap").classList.toggle("hidden", item.kind !== "youtube");
+    $("fbWrap").classList.toggle("hidden", item.kind !== "facebook");
+    if (item.kind === "local") {
+      if (player.src !== item.url) {
+        player.src = item.url;
+        player.load();
+      }
+    } else if (item.kind === "youtube") {
+      ensureYouTube().then((yt) => {
+        if (currentItem() === item) {
+          yt.cueVideoById(item.videoId);
+          applyMute();
+        }
+      }).catch(() => handleEmbedError("YouTube 播放器載入失敗。"));
+    } else if (item.kind === "facebook") {
+      loadFacebook(item, false);
     }
     seekBar.value = "0";
     $("currentTime").textContent = "0:00";
     $("durationTime").textContent = item.duration ? formatTime(item.duration) : "0:00";
+    startProgressTimer();
     render();
     return true;
   }
@@ -396,10 +712,21 @@ if (typeof document !== "undefined") {
   function playAt(index, { autoplay = true } = {}) {
     const target = wrapIndex(index, state.items.length);
     if (target < 0) return;
-    const same = target === state.currentIndex && player.src;
+    const same = target === state.currentIndex && currentItem();
     loadAt(target);
-    if (same) player.currentTime = 0;
-    if (autoplay) tryPlay();
+    if (same) seekCurrentTo(0);
+    if (autoplay) {
+      const item = currentItem();
+      if (item && item.kind === "youtube") {
+        ensureYouTube().then((yt) => {
+          if (currentItem() === item) { yt.loadVideoById(item.videoId); applyMute(); }
+        }).catch(() => handleEmbedError("YouTube 播放器載入失敗。"));
+      } else if (item && item.kind === "facebook") {
+        loadFacebook(item, true);
+      } else {
+        playCurrent();
+      }
+    }
   }
 
   function step(delta) {
@@ -408,19 +735,8 @@ if (typeof document !== "undefined") {
   }
 
   player.addEventListener("ended", () => {
-    if (!state.items.length) return;
-    const next = nextIndexForMode(state.mode, state.currentIndex, state.items.length);
-    if (state.mode === "manual") {
-      render();
-      showToast("已播完，左右滑動切換下一支。", 2600);
-      return;
-    }
-    if (next === state.currentIndex) {
-      player.currentTime = 0; // rewind 後重播同一支
-      tryPlay();
-    } else {
-      playAt(next, { autoplay: true });
-    }
+    const item = currentItem();
+    if (item && item.kind === "local") handleEnded();
   });
 
   player.addEventListener("loadedmetadata", () => {
@@ -462,7 +778,7 @@ if (typeof document !== "undefined") {
 
   /* ----- 螢幕常亮（支援時） ----- */
   async function requestWakeLock() {
-    if (!("wakeLock" in navigator) || player.paused) return;
+    if (!("wakeLock" in navigator) || !isPlaying()) return;
     try {
       if (!state.wakeLock) {
         state.wakeLock = await navigator.wakeLock.request("screen");
@@ -471,12 +787,13 @@ if (typeof document !== "undefined") {
     } catch (_) { /* 不支援或被拒時，靠影片播放本身維持 */ }
   }
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && !player.paused) requestWakeLock();
+    if (document.visibilityState === "visible" && isPlaying()) requestWakeLock();
   });
 
   /* ----- 匯入 ----- */
   function makeItem(file) {
     return {
+      kind: "local",
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
       name: file.name || "未命名影片",
       size: file.size || 0,
@@ -507,9 +824,87 @@ if (typeof document !== "undefined") {
     }
   }
 
+  /* 連結清單存在本機 localStorage，下次開啟自動還原 */
+  function saveLinks() {
+    const links = state.items
+      .filter((i) => i.kind !== "local")
+      .map((i) => ({ kind: i.kind, videoId: i.videoId || null, link: i.link, name: i.name }));
+    try { localStorage.setItem("loop-video-links", JSON.stringify(links)); } catch (_) {}
+  }
+
+  function loadSavedLinks() {
+    try {
+      const rows = JSON.parse(localStorage.getItem("loop-video-links") || "[]");
+      return rows.filter((r) => r && (r.kind === "youtube" || r.kind === "facebook")).map((r) => ({
+        kind: r.kind,
+        id: `link-${r.kind}-${r.videoId || r.link}`,
+        name: r.name || (r.kind === "youtube" ? "YouTube 影片" : "Facebook 公開影片"),
+        size: 0,
+        type: "",
+        blob: null,
+        url: null,
+        videoId: r.videoId || null,
+        link: r.link,
+        duration: null,
+        unplayable: false,
+      }));
+    } catch (_) { return []; }
+  }
+
+  function addLinks(text) {
+    const tokens = String(text || "").split(/[\s,，]+/).filter(Boolean);
+    let added = 0;
+    let invalid = 0;
+    let firstNewIndex = -1;
+    tokens.forEach((token) => {
+      const parsed = parseLinkItem(token);
+      if (!parsed) { invalid += 1; return; }
+      const exists = state.items.some((i) => i.kind === parsed.kind
+        && (parsed.kind === "youtube" ? i.videoId === parsed.videoId : i.link === parsed.link));
+      if (exists) return;
+      if (firstNewIndex < 0) firstNewIndex = state.items.length;
+      state.items.push({
+        kind: parsed.kind,
+        id: `link-${parsed.kind}-${parsed.videoId || parsed.link}`,
+        name: parsed.kind === "youtube" ? "YouTube 影片" : "Facebook 公開影片",
+        size: 0,
+        type: "",
+        blob: null,
+        url: null,
+        videoId: parsed.videoId || null,
+        link: parsed.link,
+        duration: null,
+        unplayable: false,
+      });
+      added += 1;
+    });
+    if (!added) {
+      showToast(invalid ? "沒有認出 YouTube 或 Facebook 影片連結。Facebook 只支援公開影片連結。" : "這些連結已在播放清單中。", 5000);
+      return false;
+    }
+    saveLinks();
+    if (state.currentIndex < 0) {
+      playAt(firstNewIndex, { autoplay: true });
+    } else {
+      render();
+      showToast(`已加入 ${added} 支連結影片${invalid ? `，${invalid} 個連結無法辨識` : ""}。`, 3600);
+    }
+    return true;
+  }
+
   function openPicker() { fileInput.click(); }
   $("importBtn").addEventListener("click", openPicker);
   $("emptyImportBtn").addEventListener("click", openPicker);
+  const openLinkSheet = () => { $("linkSheet").classList.remove("hidden"); $("linkInput").focus(); };
+  $("linkBtn").addEventListener("click", openLinkSheet);
+  $("emptyLinkBtn").addEventListener("click", openLinkSheet);
+  $("closeLinkBtn").addEventListener("click", () => $("linkSheet").classList.add("hidden"));
+  $("addLinkBtn").addEventListener("click", () => {
+    if (addLinks($("linkInput").value)) {
+      $("linkInput").value = "";
+      $("linkSheet").classList.add("hidden");
+    }
+  });
   fileInput.addEventListener("change", async () => {
     await addFiles(fileInput.files);
     fileInput.value = ""; // 允許再次選同一批檔案
@@ -518,11 +913,12 @@ if (typeof document !== "undefined") {
   /* ----- 控制 ----- */
   playBtn.addEventListener("click", () => {
     if (!state.items.length) { openPicker(); return; }
-    if (player.paused) {
-      if (player.ended) player.currentTime = 0;
-      tryPlay();
+    if (isPlaying()) {
+      pauseCurrent();
     } else {
-      player.pause();
+      const item = currentItem();
+      if (item && item.kind === "local" && player.ended) player.currentTime = 0;
+      playCurrent();
     }
   });
   $("prevBtn").addEventListener("click", () => step(-1));
@@ -538,14 +934,16 @@ if (typeof document !== "undefined") {
   });
 
   $("muteBtn").addEventListener("click", () => {
-    player.muted = !player.muted;
-    if (!player.muted) soundBtn.classList.add("hidden");
+    state.muted = !state.muted;
+    applyMute();
+    if (!state.muted) soundBtn.classList.add("hidden");
     render();
   });
   soundBtn.addEventListener("click", () => {
-    player.muted = false;
+    state.muted = false;
+    applyMute();
     soundBtn.classList.add("hidden");
-    tryPlay();
+    playCurrent();
   });
 
   $("fitBtn").addEventListener("click", () => {
@@ -560,13 +958,15 @@ if (typeof document !== "undefined") {
   });
 
   $("fullscreenBtn").addEventListener("click", () => {
-    if (player.webkitEnterFullscreen) player.webkitEnterFullscreen();
+    const item = currentItem();
+    if (item && item.kind === "local" && player.webkitEnterFullscreen) player.webkitEnterFullscreen();
     else if (stage.requestFullscreen) stage.requestFullscreen().catch(() => {});
   });
 
   seekBar.addEventListener("input", () => {
-    if (Number.isFinite(player.duration) && player.duration > 0) {
-      player.currentTime = (Number(seekBar.value) / 1000) * player.duration;
+    const { duration } = currentPosition();
+    if (Number.isFinite(duration) && duration > 0) {
+      seekCurrentTo((Number(seekBar.value) / 1000) * duration);
     }
   });
 
@@ -602,10 +1002,11 @@ if (typeof document !== "undefined") {
         // 雙擊左／右半邊：倒退／快進 10 秒
         const rect = stage.getBoundingClientRect();
         const forward = t.clientX > rect.left + rect.width / 2;
-        player.currentTime = Math.max(0, Math.min(
-          Number.isFinite(player.duration) ? player.duration : Infinity,
-          player.currentTime + (forward ? 10 : -10)
-        ));
+        const pos = currentPosition();
+        seekCurrentTo(Math.max(0, Math.min(
+          Number.isFinite(pos.duration) && pos.duration > 0 ? pos.duration : Infinity,
+          pos.time + (forward ? 10 : -10)
+        )));
         showToast(forward ? "快進 10 秒" : "倒退 10 秒", 1200);
         lastTapAt = 0;
       } else {
@@ -637,6 +1038,7 @@ if (typeof document !== "undefined") {
     const currentId = currentItem() ? currentItem().id : null;
     state.items.sort((a, b) => a.name.localeCompare(b.name, "zh-Hant-TW", { numeric: true }));
     state.currentIndex = state.items.findIndex((item) => item.id === currentId);
+    saveLinks();
     await persistIfEnabled();
     render();
   });
@@ -644,13 +1046,14 @@ if (typeof document !== "undefined") {
   async function removeAt(index) {
     const [removed] = state.items.splice(index, 1);
     if (!removed) return;
-    URL.revokeObjectURL(removed.url);
+    if (removed.kind === "local" && removed.url) URL.revokeObjectURL(removed.url);
+    saveLinks();
     if (!state.items.length) {
       state.currentIndex = -1;
       player.removeAttribute("src");
       player.load();
     } else if (index === state.currentIndex) {
-      playAt(Math.min(index, state.items.length - 1), { autoplay: !player.paused });
+      playAt(Math.min(index, state.items.length - 1), { autoplay: isPlaying() });
     } else if (index < state.currentIndex) {
       state.currentIndex -= 1;
     }
@@ -661,9 +1064,12 @@ if (typeof document !== "undefined") {
   $("clearBtn").addEventListener("click", async () => {
     if (!state.items.length) return;
     if (!window.confirm("清除播放清單中的全部影片？原始檔案不會被刪除。")) return;
-    state.items.forEach((item) => URL.revokeObjectURL(item.url));
+    state.items.forEach((item) => { if (item.kind === "local" && item.url) URL.revokeObjectURL(item.url); });
     state.items = [];
     state.currentIndex = -1;
+    saveLinks();
+    pauseAllExcept("none");
+    state.playing = false;
     player.pause();
     player.removeAttribute("src");
     player.load();
@@ -704,6 +1110,7 @@ if (typeof document !== "undefined") {
         const rows = await idbLoadAll();
         if (rows.length) {
           state.items = rows.map((row) => ({
+            kind: "local",
             id: row.id,
             name: row.name,
             size: row.size,
@@ -713,13 +1120,17 @@ if (typeof document !== "undefined") {
             duration: null,
             unplayable: false,
           }));
-          loadAt(0);
-          showToast(`已還原上次保存的 ${rows.length} 支影片，點播放開始。`, 3600);
+          showToast(`已還原上次保存的 ${rows.length} 支本機影片，點播放開始。`, 3600);
         }
       } catch (_) {
         showToast("讀取本機保存的影片失敗，請重新選擇影片。");
       }
     }
+    const savedLinks = loadSavedLinks();
+    if (savedLinks.length) {
+      state.items = state.items.concat(savedLinks);
+    }
+    if (state.items.length && state.currentIndex < 0) loadAt(0);
     render();
   }
 

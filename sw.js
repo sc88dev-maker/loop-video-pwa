@@ -1,9 +1,9 @@
-const CACHE_NAME = "loop-video-pwa-v5";
+const CACHE_NAME = "loop-video-pwa-v6";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=5",
-  "./app.js?v=5",
+  "./styles.css?v=6",
+  "./app.js?v=6",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
