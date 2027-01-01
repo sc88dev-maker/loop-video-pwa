@@ -277,11 +277,31 @@ if (typeof document !== "undefined") {
     }
   }, true);
 
-  window.addEventListener("resize", updatePanelHeight);
+  // iOS PWA 旋轉後 fixed 底部定位可能沿用舊方向的高度，
+  // 以 visualViewport 實際可見範圍校正 app 高度與底部偏移，
+  // 並重新套用收合狀態，確保半圓 tab 在直／橫式都出現。
+  function syncViewport() {
+    const vv = window.visualViewport;
+    const visibleHeight = vv ? vv.height : window.innerHeight;
+    const offsetTop = vv ? vv.offsetTop : 0;
+    const bottomOffset = Math.max(0, window.innerHeight - visibleHeight - offsetTop);
+    document.documentElement.style.setProperty("--app-h", `${visibleHeight}px`);
+    document.documentElement.style.setProperty("--bottom-offset", `${bottomOffset}px`);
+    document.body.classList.toggle("panel-collapsed", state.panelCollapsed);
+    if (!controlPanel.classList.contains("dragging")) {
+      controlPanel.style.transform = "";
+    }
+    updatePanelHeight();
+  }
+
+  window.addEventListener("resize", syncViewport);
   window.addEventListener("orientationchange", () => {
-    setTimeout(updatePanelHeight, 120);
-    setTimeout(updatePanelHeight, 420);
+    [60, 180, 420, 800].forEach((ms) => setTimeout(syncViewport, ms));
   });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncViewport);
+    window.visualViewport.addEventListener("scroll", syncViewport);
+  }
 
   function renderPlaylist() {
     const list = $("playlistItems");
@@ -673,6 +693,7 @@ if (typeof document !== "undefined") {
     const standalone = window.matchMedia("(display-mode: standalone)").matches
       || window.navigator.standalone === true;
     $("installHint").classList.toggle("hidden", standalone);
+    syncViewport();
     render();
 
     if (state.persist) {

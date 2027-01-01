@@ -395,3 +395,21 @@ body.panel-collapsed .swipe-hint { bottom: 52px; }
 @media (min-width: 760px) {
   #controlPanel { max-width: 860px; margin: 0 auto; }
 }
+
+/* ---------- v3：半圓 tab 縮小半透明＋旋轉後定位修正 ---------- */
+:root { --bottom-offset: 0px; --app-h: 100dvh; }
+#app { height: var(--app-h); }
+
+#controlPanel { bottom: var(--bottom-offset); }
+.sheet { bottom: var(--bottom-offset); }
+
+#panelTab {
+  bottom: var(--bottom-offset);
+  height: calc(18px + env(safe-area-inset-bottom) * 0.5);
+  padding: 0 0 calc(env(safe-area-inset-bottom) * 0.5);
+  background: rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border-color: rgba(255,255,255,0.22);
+  font-size: 15px;
+}
