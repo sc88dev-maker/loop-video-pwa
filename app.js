@@ -180,7 +180,10 @@ if (typeof document !== "undefined") {
       ? `第 ${state.currentIndex + 1} / ${state.items.length} 支・共 ${formatBytes(totalSize())}・${modeLabel(state.mode)}`
       : "0 支影片";
     playBtn.textContent = player.paused ? "▶" : "⏸";
-    $("muteBtn").textContent = player.muted ? "開啟聲音" : "靜音";
+    $("muteBtn").textContent = player.muted ? "🔇" : "🔊";
+    $("muteBtn").setAttribute("aria-label", player.muted ? "開啟聲音" : "靜音");
+    $("muteBtn").title = player.muted ? "開啟聲音" : "靜音";
+    $("muteBtn").classList.toggle("active", player.muted);
     $("fitBtn").textContent = state.fitCover ? "完整顯示" : "填滿畫面";
     player.classList.toggle("fit-cover", state.fitCover);
     document.querySelectorAll(".mode-btn").forEach((btn) => {

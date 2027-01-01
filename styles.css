@@ -426,3 +426,37 @@ body.panel-collapsed .swipe-hint { bottom: 52px; }
   background: rgba(0, 0, 0, 0.38);
   font-size: 14px;
 }
+
+/* ---------- v5：靜音圖示移到播放列最左，工具列不再橫滑 ---------- */
+.transport-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto 1fr;
+  align-items: center;
+}
+.transport-row .mute-btn {
+  justify-self: start;
+  width: 52px;
+  height: 52px;
+  font-size: 22px;
+}
+.transport-row .mute-btn.active {
+  border-color: var(--accent);
+  background: rgba(255, 176, 32, 0.16);
+}
+.transport-spacer { width: 52px; }
+
+.tool-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  overflow-x: visible;
+}
+.tool-row button {
+  padding: 12px 4px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .transport-row .mute-btn { width: 42px; height: 42px; font-size: 18px; }
+  .transport-spacer { width: 42px; }
+}

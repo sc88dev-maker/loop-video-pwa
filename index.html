@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=5">
 </head>
 <body>
   <main id="app">
@@ -46,9 +46,11 @@
       </div>
 
       <div class="transport-row">
+        <button id="muteBtn" class="round-btn mute-btn" type="button" aria-label="靜音" title="靜音">🔊</button>
         <button id="prevBtn" class="round-btn" type="button" aria-label="上一支">⏮</button>
         <button id="playBtn" class="play-btn" type="button" aria-label="播放或暫停">▶</button>
         <button id="nextBtn" class="round-btn" type="button" aria-label="下一支">⏭</button>
+        <span class="transport-spacer" aria-hidden="true"></span>
       </div>
 
       <div class="mode-row" role="group" aria-label="播放模式">
@@ -60,7 +62,6 @@
       <div class="tool-row">
         <button id="importBtn" type="button">＋ 加入影片</button>
         <button id="playlistBtn" type="button">播放清單</button>
-        <button id="muteBtn" type="button">靜音</button>
         <button id="fitBtn" type="button">填滿畫面</button>
         <button id="fullscreenBtn" type="button">全螢幕</button>
       </div>
@@ -99,6 +100,6 @@
 
     <input id="fileInput" type="file" accept="video/*,.mp4,.mov,.m4v,.webm" multiple hidden>
   </main>
-  <script src="./app.js?v=4" defer></script>
+  <script src="./app.js?v=5" defer></script>
 </body>
 </html>
