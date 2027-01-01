@@ -80,7 +80,7 @@ function parseXVideosId(input) {
   let url;
   try { url = new URL(String(input || "").trim()); } catch (_) { return null; }
   const host = url.hostname.replace(/^www\./, "");
-  if (host !== "xvideos.com") return null;
+  if (host !== "xvideos.com" && !host.endsWith(".xvideos.com")) return null;
   const m = url.pathname.match(/^\/(?:video\.|embedframe\/)([A-Za-z0-9]+)/);
   return m ? m[1] : null;
 }
@@ -872,7 +872,11 @@ if (typeof document !== "undefined") {
   }
 
   function addLinks(text) {
-    const tokens = String(text || "").split(/[\s,，]+/).filter(Boolean);
+    const raw = String(text || "");
+    const urls = raw.match(/https?:\/\/[^\s"'<>]+/gi);
+    const tokens = (urls && urls.length ? urls : raw.split(/[\s,，]+/))
+      .map((t) => t.replace(/[)）\]】。]+$/, ""))
+      .filter(Boolean);
     let added = 0;
     let invalid = 0;
     let firstNewIndex = -1;
