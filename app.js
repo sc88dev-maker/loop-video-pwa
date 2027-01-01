@@ -68,7 +68,9 @@ function parseFacebookUrl(input) {
   const host = url.hostname.replace(/^www\.|^m\.|^mbasic\./, "");
   if (host === "fb.watch") return url.href;
   if (host !== "facebook.com") return null;
-  if (/\/videos\//.test(url.pathname) || /\/reel\//.test(url.pathname) || /\/watch\/?$/.test(url.pathname) || url.searchParams.get("v")) {
+  if (/\/videos\//.test(url.pathname) || /\/reel\//.test(url.pathname) || /\/watch\/?$/.test(url.pathname)
+      || /\/share\/[vr]\//.test(url.pathname) || url.searchParams.get("v")) {
+    url.searchParams.delete("mibextid");
     return url.href;
   }
   return null;
