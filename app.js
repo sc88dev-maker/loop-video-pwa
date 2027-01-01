@@ -61,21 +61,6 @@ function parseYouTubeId(input) {
   return null;
 }
 
-function parseFacebookUrl(input) {
-  const text = String(input || "").trim();
-  let url;
-  try { url = new URL(text); } catch (_) { return null; }
-  const host = url.hostname.replace(/^www\.|^m\.|^mbasic\./, "");
-  if (host === "fb.watch") return url.href;
-  if (host !== "facebook.com") return null;
-  if (/\/videos\//.test(url.pathname) || /\/reel\//.test(url.pathname) || /\/watch\/?$/.test(url.pathname)
-      || /\/share\/[vr]\//.test(url.pathname) || url.searchParams.get("v")) {
-    url.searchParams.delete("mibextid");
-    return url.href;
-  }
-  return null;
-}
-
 function parseXVideosId(input) {
   let url;
   try { url = new URL(String(input || "").trim()); } catch (_) { return null; }
@@ -88,15 +73,13 @@ function parseXVideosId(input) {
 function parseLinkItem(input) {
   const ytId = parseYouTubeId(input);
   if (ytId) return { kind: "youtube", videoId: ytId, link: `https://www.youtube.com/watch?v=${ytId}` };
-  const fbUrl = parseFacebookUrl(input);
-  if (fbUrl) return { kind: "facebook", link: fbUrl };
   const xvId = parseXVideosId(input);
   if (xvId) return { kind: "xvideos", videoId: xvId, link: `https://www.xvideos.com/video.${xvId}/` };
   return null;
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { wrapIndex, nextIndexForMode, formatTime, formatBytes, shouldCollapsePanel, parseYouTubeId, parseFacebookUrl, parseXVideosId, parseLinkItem };
+  module.exports = { wrapIndex, nextIndexForMode, formatTime, formatBytes, shouldCollapsePanel, parseYouTubeId, parseXVideosId, parseLinkItem };
 }
 
 /* ---------- 瀏覽器端 ---------- */
@@ -126,8 +109,6 @@ if (typeof document !== "undefined") {
     playing: false,
     ytPlayer: null,
     ytReady: null,
-    fbPlayer: null,
-    fbSdkReady: null,
     progressTimer: null,
   };
   if (!["single", "playlist", "manual"].includes(state.mode)) state.mode = "playlist";
@@ -135,13 +116,17 @@ if (typeof document !== "undefined") {
   /* ----- IndexedDB：可選的本機保存 ----- */
   const DB_NAME = "loop-video-pwa";
   const STORE = "videos";
+  const LINK_STORE = "links";
 
   function openDb() {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1);
+      const req = indexedDB.open(DB_NAME, 2);
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains(STORE)) {
           req.result.createObjectStore(STORE, { keyPath: "id" });
+        }
+        if (!req.result.objectStoreNames.contains(LINK_STORE)) {
+          req.result.createObjectStore(LINK_STORE, { keyPath: "id" });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -395,7 +380,7 @@ if (typeof document !== "undefined") {
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = [
-        item.kind === "youtube" ? "YouTube 連結" : item.kind === "facebook" ? "Facebook 公開影片" : item.kind === "xvideos" ? "XVideos 連結（點播放器內按鈕播放）" : formatBytes(item.size),
+        item.kind === "youtube" ? "YouTube 連結" : item.kind === "xvideos" ? "XVideos 連結（點播放器內按鈕播放）" : formatBytes(item.size),
         item.duration ? formatTime(item.duration) : null,
         item.unplayable ? "無法播放（可能禁止嵌入或非公開）" : null,
       ].filter(Boolean).join("・");
@@ -416,7 +401,7 @@ if (typeof document !== "undefined") {
     });
   }
 
-  /* ----- 播放核心（本機／YouTube／Facebook 公開影片） ----- */
+  /* ----- 播放核心（本機／YouTube／XVideos） ----- */
   function isPlaying() {
     const item = currentItem();
     if (!item) return false;
@@ -429,18 +414,12 @@ if (typeof document !== "undefined") {
     if (state.ytPlayer && state.ytPlayer.mute) {
       if (state.muted) state.ytPlayer.mute(); else state.ytPlayer.unMute();
     }
-    if (state.fbPlayer) {
-      try { if (state.muted) state.fbPlayer.mute(); else state.fbPlayer.unmute(); } catch (_) {}
-    }
   }
 
   function pauseAllExcept(kind) {
     if (kind !== "local" && !player.paused) player.pause();
     if (kind !== "youtube" && state.ytPlayer && state.ytPlayer.pauseVideo) {
       try { state.ytPlayer.pauseVideo(); } catch (_) {}
-    }
-    if (kind !== "facebook" && state.fbPlayer) {
-      try { state.fbPlayer.pause(); } catch (_) {}
     }
     if (kind !== "local") state.playing = state.playing && currentItem() && currentItem().kind === kind;
   }
@@ -526,80 +505,6 @@ if (typeof document !== "undefined") {
     return state.ytReady;
   }
 
-  /* Facebook 官方嵌入播放器（只支援公開影片） */
-  function ensureFacebookSdk() {
-    if (state.fbSdkReady) return state.fbSdkReady;
-    state.fbSdkReady = new Promise((resolve, reject) => {
-      if (window.FB) { resolve(window.FB); return; }
-      const timeout = setTimeout(() => reject(new Error("Facebook 播放器載入逾時")), 15000);
-      window.fbAsyncInit = () => {
-        window.FB.init({ xfbml: true, version: "v21.0" });
-        clearTimeout(timeout);
-        resolve(window.FB);
-      };
-      const script = document.createElement("script");
-      script.async = true;
-      script.defer = true;
-      script.crossOrigin = "anonymous";
-      script.src = "https://connect.facebook.net/zh_TW/sdk.js";
-      script.onerror = () => { clearTimeout(timeout); reject(new Error("Facebook 播放器載入失敗")); };
-      document.head.appendChild(script);
-    });
-    return state.fbSdkReady;
-  }
-
-  async function loadFacebook(item, autoplay) {
-    const wrap = $("fbWrap");
-    wrap.innerHTML = "";
-    state.fbPlayer = null;
-    const div = document.createElement("div");
-    div.className = "fb-video";
-    div.dataset.href = item.link;
-    div.dataset.width = "auto";
-    div.dataset.allowfullscreen = "true";
-    div.dataset.autoplay = "false";
-    div.dataset.showText = "false";
-    wrap.appendChild(div);
-    try {
-      const FB = await ensureFacebookSdk();
-      await new Promise((resolve) => {
-        let done = false;
-        const finish = () => { if (!done) { done = true; resolve(); } };
-        FB.Event.subscribe("xfbml.ready", (msg) => {
-          if (msg.type === "video" && msg.instance) {
-            state.fbPlayer = msg.instance;
-            state.fbPlayer.subscribe("startedPlaying", () => {
-              if (currentItem() === item) { state.playing = true; state.consecutiveErrors = 0; render(); requestWakeLock(); }
-            });
-            state.fbPlayer.subscribe("paused", () => {
-              if (currentItem() === item) { state.playing = false; render(); }
-            });
-            state.fbPlayer.subscribe("finishedPlaying", () => {
-              if (currentItem() === item) handleEnded();
-            });
-            state.fbPlayer.subscribe("error", () => {
-              if (currentItem() === item) handleEmbedError("這支 Facebook 影片無法嵌入播放（只支援公開影片）。");
-            });
-            applyMute();
-            item.duration = state.fbPlayer.getDuration() || item.duration;
-            if (autoplay && currentItem() === item) {
-              try { state.fbPlayer.play(); } catch (_) {}
-            }
-            finish();
-          }
-        });
-        FB.XFBML.parse(wrap);
-        setTimeout(finish, 8000);
-      });
-      if (!state.fbPlayer && currentItem() === item) {
-        showToast("Facebook 播放器未就緒：只支援公開影片，非公開或 Reels 連結可能無法播放。可點畫面上的 Facebook 播放鍵試試。", 6000);
-      }
-    } catch (_) {
-      if (currentItem() === item) showToast("Facebook 播放器載入失敗，請確認網路後再試。", 5000);
-    }
-    render();
-  }
-
   async function playCurrent() {
     const item = currentItem();
     if (!item) return;
@@ -633,12 +538,6 @@ if (typeof document !== "undefined") {
       }
     } else if (item.kind === "xvideos") {
       showToast("請點播放器畫面內的播放鍵開始播放。", 3000);
-    } else if (item.kind === "facebook") {
-      if (state.fbPlayer) {
-        try { state.fbPlayer.play(); } catch (_) {}
-      } else {
-        loadFacebook(item, true);
-      }
     }
     render();
   }
@@ -648,7 +547,6 @@ if (typeof document !== "undefined") {
     if (!item) return;
     if (item.kind === "local") player.pause();
     else if (item.kind === "youtube" && state.ytPlayer) state.ytPlayer.pauseVideo();
-    else if (item.kind === "facebook" && state.fbPlayer) { try { state.fbPlayer.pause(); } catch (_) {} }
     else if (item.kind === "xvideos") showToast("請用播放器畫面內的按鈕暫停，或按下一支切換。", 3000);
     state.playing = false;
     render();
@@ -661,8 +559,6 @@ if (typeof document !== "undefined") {
       if (Number.isFinite(player.duration)) player.currentTime = Math.max(0, Math.min(player.duration, seconds));
     } else if (item.kind === "youtube" && state.ytPlayer) {
       state.ytPlayer.seekTo(seconds, true);
-    } else if (item.kind === "facebook" && state.fbPlayer) {
-      try { state.fbPlayer.seek(seconds); } catch (_) {}
     }
   }
 
@@ -672,9 +568,6 @@ if (typeof document !== "undefined") {
     if (item.kind === "local") return { time: player.currentTime || 0, duration: player.duration || 0 };
     if (item.kind === "youtube" && state.ytPlayer && state.ytPlayer.getCurrentTime) {
       return { time: state.ytPlayer.getCurrentTime() || 0, duration: state.ytPlayer.getDuration() || 0 };
-    }
-    if (item.kind === "facebook" && state.fbPlayer) {
-      try { return { time: state.fbPlayer.getCurrentPosition() || 0, duration: state.fbPlayer.getDuration() || 0 }; } catch (_) {}
     }
     return { time: 0, duration: item.duration || 0 };
   }
@@ -701,7 +594,6 @@ if (typeof document !== "undefined") {
     pauseAllExcept(item.kind);
     player.classList.toggle("hidden", item.kind !== "local");
     $("ytWrap").classList.toggle("hidden", item.kind !== "youtube");
-    $("fbWrap").classList.toggle("hidden", item.kind !== "facebook");
     $("embedWrap").classList.toggle("hidden", item.kind !== "xvideos");
     if (item.kind !== "xvideos") $("embedFrame").removeAttribute("src");
     if (item.kind === "local") {
@@ -716,8 +608,6 @@ if (typeof document !== "undefined") {
           applyMute();
         }
       }).catch(() => handleEmbedError("YouTube 播放器載入失敗。"));
-    } else if (item.kind === "facebook") {
-      loadFacebook(item, false);
     } else if (item.kind === "xvideos") {
       $("embedFrame").src = `https://www.xvideos.com/embedframe/${item.videoId}`;
     }
@@ -741,8 +631,6 @@ if (typeof document !== "undefined") {
         ensureYouTube().then((yt) => {
           if (currentItem() === item) { yt.loadVideoById(item.videoId); applyMute(); }
         }).catch(() => handleEmbedError("YouTube 播放器載入失敗。"));
-      } else if (item && item.kind === "facebook") {
-        loadFacebook(item, true);
       } else {
         playCurrent();
       }
@@ -844,21 +732,44 @@ if (typeof document !== "undefined") {
     }
   }
 
-  /* 連結清單存在本機 localStorage，下次開啟自動還原 */
-  function saveLinks() {
-    const links = state.items
+  /* 連結清單雙備份保存：IndexedDB 為主、localStorage 為鏡像。
+     關閉重開、Service Worker 更新版本都不會清掉這兩處；
+     任一處遺失時用另一處還原並回寫。 */
+  function linkRows() {
+    return state.items
       .filter((i) => i.kind !== "local")
-      .map((i) => ({ kind: i.kind, videoId: i.videoId || null, link: i.link, name: i.name }));
-    try { localStorage.setItem("loop-video-links", JSON.stringify(links)); } catch (_) {}
+      .map((i, order) => ({ id: i.id, kind: i.kind, videoId: i.videoId || null, link: i.link, name: i.name, order }));
   }
 
-  function loadSavedLinks() {
+  async function saveLinks() {
+    const links = linkRows();
+    try { localStorage.setItem("loop-video-links", JSON.stringify(links)); } catch (_) {}
     try {
-      const rows = JSON.parse(localStorage.getItem("loop-video-links") || "[]");
-      return rows.filter((r) => r && ["youtube", "facebook", "xvideos"].includes(r.kind)).map((r) => ({
+      const db = await openDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(LINK_STORE, "readwrite");
+        const store = tx.objectStore(LINK_STORE);
+        store.clear();
+        links.forEach((row) => store.put(row));
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error("儲存被中斷"));
+      });
+      db.close();
+      if (navigator.storage && navigator.storage.persist) {
+        try { await navigator.storage.persist(); } catch (_) {}
+      }
+    } catch (_) { /* localStorage 鏡像仍在 */ }
+  }
+
+  function rowsToLinkItems(rows) {
+    return rows
+      .filter((r) => r && ["youtube", "xvideos"].includes(r.kind))
+      .sort((a, b) => (a.order || 0) - (b.order || 0))
+      .map((r) => ({
         kind: r.kind,
         id: `link-${r.kind}-${r.videoId || r.link}`,
-        name: r.name || (r.kind === "youtube" ? "YouTube 影片" : r.kind === "xvideos" ? "XVideos 影片" : "Facebook 公開影片"),
+        name: r.name || (r.kind === "youtube" ? "YouTube 影片" : "XVideos 影片"),
         size: 0,
         type: "",
         blob: null,
@@ -868,7 +779,24 @@ if (typeof document !== "undefined") {
         duration: null,
         unplayable: false,
       }));
-    } catch (_) { return []; }
+  }
+
+  async function loadSavedLinks() {
+    let rows = [];
+    try {
+      const db = await openDb();
+      rows = await new Promise((resolve, reject) => {
+        const req = db.transaction(LINK_STORE, "readonly").objectStore(LINK_STORE).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+    } catch (_) { rows = []; }
+    if (!rows.length) {
+      try { rows = JSON.parse(localStorage.getItem("loop-video-links") || "[]"); } catch (_) { rows = []; }
+    }
+    const items = rowsToLinkItems(rows);
+    return items;
   }
 
   function addLinks(text) {
@@ -890,7 +818,7 @@ if (typeof document !== "undefined") {
       state.items.push({
         kind: parsed.kind,
         id: `link-${parsed.kind}-${parsed.videoId || parsed.link}`,
-        name: parsed.kind === "youtube" ? "YouTube 影片" : parsed.kind === "xvideos" ? "XVideos 影片" : "Facebook 公開影片",
+        name: parsed.kind === "youtube" ? "YouTube 影片" : "XVideos 影片",
         size: 0,
         type: "",
         blob: null,
@@ -903,7 +831,7 @@ if (typeof document !== "undefined") {
       added += 1;
     });
     if (!added) {
-      showToast(invalid ? "沒有認出 YouTube、Facebook 或 XVideos 影片連結。Facebook 只支援公開影片連結。" : "這些連結已在播放清單中。", 5000);
+      showToast(invalid ? "沒有認出 YouTube 或 XVideos 影片連結。" : "這些連結已在播放清單中。", 5000);
       return false;
     }
     saveLinks();
@@ -914,6 +842,38 @@ if (typeof document !== "undefined") {
       showToast(`已加入 ${added} 支連結影片${invalid ? `，${invalid} 個連結無法辨識` : ""}。`, 3600);
     }
     return true;
+  }
+
+  function exportLinks() {
+    const payload = JSON.stringify({ app: "loop-video-pwa", version: 10, exportedAt: new Date().toISOString(), links: linkRows() }, null, 2);
+    const blob = new Blob([payload], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "影片播放清單備份.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    showToast("已匯出播放清單備份，可存到「檔案」或 iCloud Drive。", 4200);
+  }
+
+  async function importLinksFile(file) {
+    try {
+      const data = JSON.parse(await file.text());
+      const rows = Array.isArray(data) ? data : data.links;
+      if (!Array.isArray(rows)) throw new Error("格式不符");
+      let added = 0;
+      rowsToLinkItems(rows).forEach((item) => {
+        if (!state.items.some((i) => i.kind === item.kind && i.videoId === item.videoId)) {
+          state.items.push(item);
+          added += 1;
+        }
+      });
+      await saveLinks();
+      if (state.currentIndex < 0 && state.items.length) loadAt(0);
+      render();
+      showToast(added ? `已匯入 ${added} 支連結影片。` : "備份中的連結都已在清單中。", 3600);
+    } catch (_) {
+      showToast("匯入失敗：請選擇本程式匯出的播放清單備份檔。", 5000);
+    }
   }
 
   function openPicker() { fileInput.click(); }
@@ -1054,6 +1014,13 @@ if (typeof document !== "undefined") {
     await updatePersistNote();
     renderPlaylist();
   });
+  $("exportLinksBtn").addEventListener("click", exportLinks);
+  $("importLinksBtn").addEventListener("click", () => $("linkBackupInput").click());
+  $("linkBackupInput").addEventListener("change", async () => {
+    const file = $("linkBackupInput").files[0];
+    if (file) await importLinksFile(file);
+    $("linkBackupInput").value = "";
+  });
   $("closePlaylistBtn").addEventListener("click", () => {
     $("playlistSheet").classList.add("hidden");
   });
@@ -1150,9 +1117,10 @@ if (typeof document !== "undefined") {
         showToast("讀取本機保存的影片失敗，請重新選擇影片。");
       }
     }
-    const savedLinks = loadSavedLinks();
+    const savedLinks = await loadSavedLinks();
     if (savedLinks.length) {
       state.items = state.items.concat(savedLinks);
+      saveLinks(); // 回寫雙備份，舊版 localStorage 清單自動遷移到 IndexedDB
     }
     if (state.items.length && state.currentIndex < 0) loadAt(0);
     render();
