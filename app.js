@@ -76,16 +76,27 @@ function parseFacebookUrl(input) {
   return null;
 }
 
+function parseXVideosId(input) {
+  let url;
+  try { url = new URL(String(input || "").trim()); } catch (_) { return null; }
+  const host = url.hostname.replace(/^www\./, "");
+  if (host !== "xvideos.com") return null;
+  const m = url.pathname.match(/^\/(?:video\.|embedframe\/)([A-Za-z0-9]+)/);
+  return m ? m[1] : null;
+}
+
 function parseLinkItem(input) {
   const ytId = parseYouTubeId(input);
   if (ytId) return { kind: "youtube", videoId: ytId, link: `https://www.youtube.com/watch?v=${ytId}` };
   const fbUrl = parseFacebookUrl(input);
   if (fbUrl) return { kind: "facebook", link: fbUrl };
+  const xvId = parseXVideosId(input);
+  if (xvId) return { kind: "xvideos", videoId: xvId, link: `https://www.xvideos.com/video.${xvId}/` };
   return null;
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { wrapIndex, nextIndexForMode, formatTime, formatBytes, shouldCollapsePanel, parseYouTubeId, parseFacebookUrl, parseLinkItem };
+  module.exports = { wrapIndex, nextIndexForMode, formatTime, formatBytes, shouldCollapsePanel, parseYouTubeId, parseFacebookUrl, parseXVideosId, parseLinkItem };
 }
 
 /* ---------- 瀏覽器端 ---------- */
@@ -384,7 +395,7 @@ if (typeof document !== "undefined") {
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = [
-        item.kind === "youtube" ? "YouTube 連結" : item.kind === "facebook" ? "Facebook 公開影片" : formatBytes(item.size),
+        item.kind === "youtube" ? "YouTube 連結" : item.kind === "facebook" ? "Facebook 公開影片" : item.kind === "xvideos" ? "XVideos 連結（點播放器內按鈕播放）" : formatBytes(item.size),
         item.duration ? formatTime(item.duration) : null,
         item.unplayable ? "無法播放（可能禁止嵌入或非公開）" : null,
       ].filter(Boolean).join("・");
@@ -620,6 +631,8 @@ if (typeof document !== "undefined") {
       } catch (_) {
         handleEmbedError("YouTube 播放器載入失敗。");
       }
+    } else if (item.kind === "xvideos") {
+      showToast("請點播放器畫面內的播放鍵開始播放。", 3000);
     } else if (item.kind === "facebook") {
       if (state.fbPlayer) {
         try { state.fbPlayer.play(); } catch (_) {}
@@ -636,6 +649,7 @@ if (typeof document !== "undefined") {
     if (item.kind === "local") player.pause();
     else if (item.kind === "youtube" && state.ytPlayer) state.ytPlayer.pauseVideo();
     else if (item.kind === "facebook" && state.fbPlayer) { try { state.fbPlayer.pause(); } catch (_) {} }
+    else if (item.kind === "xvideos") showToast("請用播放器畫面內的按鈕暫停，或按下一支切換。", 3000);
     state.playing = false;
     render();
   }
@@ -688,6 +702,8 @@ if (typeof document !== "undefined") {
     player.classList.toggle("hidden", item.kind !== "local");
     $("ytWrap").classList.toggle("hidden", item.kind !== "youtube");
     $("fbWrap").classList.toggle("hidden", item.kind !== "facebook");
+    $("embedWrap").classList.toggle("hidden", item.kind !== "xvideos");
+    if (item.kind !== "xvideos") $("embedFrame").removeAttribute("src");
     if (item.kind === "local") {
       if (player.src !== item.url) {
         player.src = item.url;
@@ -702,6 +718,8 @@ if (typeof document !== "undefined") {
       }).catch(() => handleEmbedError("YouTube 播放器載入失敗。"));
     } else if (item.kind === "facebook") {
       loadFacebook(item, false);
+    } else if (item.kind === "xvideos") {
+      $("embedFrame").src = `https://www.xvideos.com/embedframe/${item.videoId}`;
     }
     seekBar.value = "0";
     $("currentTime").textContent = "0:00";
@@ -837,10 +855,10 @@ if (typeof document !== "undefined") {
   function loadSavedLinks() {
     try {
       const rows = JSON.parse(localStorage.getItem("loop-video-links") || "[]");
-      return rows.filter((r) => r && (r.kind === "youtube" || r.kind === "facebook")).map((r) => ({
+      return rows.filter((r) => r && ["youtube", "facebook", "xvideos"].includes(r.kind)).map((r) => ({
         kind: r.kind,
         id: `link-${r.kind}-${r.videoId || r.link}`,
-        name: r.name || (r.kind === "youtube" ? "YouTube 影片" : "Facebook 公開影片"),
+        name: r.name || (r.kind === "youtube" ? "YouTube 影片" : r.kind === "xvideos" ? "XVideos 影片" : "Facebook 公開影片"),
         size: 0,
         type: "",
         blob: null,
@@ -862,13 +880,13 @@ if (typeof document !== "undefined") {
       const parsed = parseLinkItem(token);
       if (!parsed) { invalid += 1; return; }
       const exists = state.items.some((i) => i.kind === parsed.kind
-        && (parsed.kind === "youtube" ? i.videoId === parsed.videoId : i.link === parsed.link));
+        && (parsed.videoId ? i.videoId === parsed.videoId : i.link === parsed.link));
       if (exists) return;
       if (firstNewIndex < 0) firstNewIndex = state.items.length;
       state.items.push({
         kind: parsed.kind,
         id: `link-${parsed.kind}-${parsed.videoId || parsed.link}`,
-        name: parsed.kind === "youtube" ? "YouTube 影片" : "Facebook 公開影片",
+        name: parsed.kind === "youtube" ? "YouTube 影片" : parsed.kind === "xvideos" ? "XVideos 影片" : "Facebook 公開影片",
         size: 0,
         type: "",
         blob: null,
@@ -881,7 +899,7 @@ if (typeof document !== "undefined") {
       added += 1;
     });
     if (!added) {
-      showToast(invalid ? "沒有認出 YouTube 或 Facebook 影片連結。Facebook 只支援公開影片連結。" : "這些連結已在播放清單中。", 5000);
+      showToast(invalid ? "沒有認出 YouTube、Facebook 或 XVideos 影片連結。Facebook 只支援公開影片連結。" : "這些連結已在播放清單中。", 5000);
       return false;
     }
     saveLinks();

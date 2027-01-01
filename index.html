@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=7">
+  <link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
   <main id="app">
@@ -20,6 +20,7 @@
       <video id="player" playsinline preload="metadata"></video>
       <div id="ytWrap" class="embed-wrap hidden"><div id="ytPlayer"></div></div>
       <div id="fbWrap" class="embed-wrap hidden"></div>
+      <div id="embedWrap" class="embed-wrap hidden"><iframe id="embedFrame" title="嵌入播放器" allowfullscreen allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="no-referrer-when-downgrade"></iframe></div>
 
       <div id="emptyState">
         <div class="empty-icon" aria-hidden="true">▶</div>
@@ -106,7 +107,7 @@
       <div class="sheet-header">
         <div>
           <h2>加入影片連結</h2>
-          <p>貼上 YouTube 或 Facebook 公開影片連結，可一次貼多個（每行一個）。</p>
+          <p>貼上 YouTube、Facebook 公開影片或 XVideos 連結，可一次貼多個（每行一個）。</p>
         </div>
         <button id="closeLinkBtn" class="close-btn" type="button" aria-label="關閉">✕</button>
       </div>
@@ -117,6 +118,6 @@
 
     <input id="fileInput" type="file" accept="video/*,.mp4,.mov,.m4v,.webm" multiple hidden>
   </main>
-  <script src="./app.js?v=7" defer></script>
+  <script src="./app.js?v=8" defer></script>
 </body>
 </html>
