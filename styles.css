@@ -413,3 +413,16 @@ body.panel-collapsed .swipe-hint { bottom: 52px; }
   border-color: rgba(255,255,255,0.22);
   font-size: 15px;
 }
+
+/* ---------- v4：半圓 tab 固定矮版 ---------- */
+#panelTab {
+  width: 80px;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.38);
+  font-size: 14px;
+}

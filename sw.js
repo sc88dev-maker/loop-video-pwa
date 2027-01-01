@@ -1,9 +1,9 @@
-const CACHE_NAME = "loop-video-pwa-v3";
+const CACHE_NAME = "loop-video-pwa-v4";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./app.js",
+  "./styles.css?v=4",
+  "./app.js?v=4",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
@@ -37,6 +37,22 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   // 只快取程式本身；使用者影片是 blob: 網址，永遠不會經過這裡或上傳。
+  // 程式檔走 network-first：有網路時立刻拿到新版，離線才用快取，
+  // 避免更新後還看到舊介面。
+  const isAppCode = request.mode === "navigate"
+    || ["document", "style", "script"].includes(request.destination);
+  if (isAppCode) {
+    event.respondWith(
+      fetch(request).then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      }).catch(() => caches.match(request, { ignoreSearch: true }))
+    );
+    return;
+  }
   event.respondWith(
     caches.match(request, { ignoreSearch: true }).then((cached) => {
       const network = fetch(request).then((response) => {
