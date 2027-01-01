@@ -33,6 +33,7 @@
     </section>
 
     <section id="controlPanel" aria-label="播放控制">
+      <div id="panelHandle" aria-hidden="true"><span></span></div>
       <div id="nowPlaying">
         <div id="nowTitle">尚未選擇影片</div>
         <div id="nowMeta">0 支影片</div>
@@ -68,6 +69,8 @@
         放到主畫面：Safari 下方「分享」→「加入主畫面」。
       </div>
     </section>
+
+    <button id="panelTab" type="button" aria-label="顯示控制介面"><span aria-hidden="true">⌃</span></button>
 
     <section id="playlistSheet" class="sheet hidden" aria-label="播放清單">
       <div class="sheet-header">

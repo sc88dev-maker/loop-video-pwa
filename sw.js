@@ -1,4 +1,4 @@
-const CACHE_NAME = "loop-video-pwa-v1";
+const CACHE_NAME = "loop-video-pwa-v2";
 const APP_SHELL = [
   "./",
   "./index.html",

@@ -282,3 +282,116 @@ button:disabled { opacity: 0.4; }
   #app { max-width: 860px; margin: 0 auto; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
   .sheet { max-width: 860px; margin: 0 auto; }
 }
+
+/* ---------- v2：可收合控制介面＋橫式支援 ---------- */
+:root { --panel-h: 340px; }
+
+#app {
+  position: relative;
+  display: block;
+  padding-top: 0;
+  overflow: hidden;
+}
+
+#stage {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  bottom: var(--panel-h);
+  transition: bottom 0.32s ease;
+}
+body.panel-collapsed #stage { bottom: 0; }
+
+#controlPanel {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  z-index: 15;
+  border-radius: 22px 22px 0 0;
+  box-shadow: 0 -14px 44px rgba(0,0,0,0.45);
+  transform: translateY(0);
+  transition: transform 0.32s ease;
+  will-change: transform;
+  touch-action: pan-x;
+}
+body.panel-collapsed #controlPanel { transform: translateY(105%); }
+#controlPanel.dragging { transition: none; }
+
+#panelHandle {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 4px;
+  margin-top: -6px;
+  cursor: grab;
+}
+#panelHandle span {
+  width: 52px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.35);
+}
+
+#panelTab {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: 16;
+  width: 92px;
+  height: calc(36px + env(safe-area-inset-bottom));
+  padding: 0 0 env(safe-area-inset-bottom);
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 999px 999px 0 0;
+  background: rgba(21,26,36,0.92);
+  color: var(--accent);
+  font-size: 20px;
+  line-height: 1;
+  transform: translate(-50%, 110%);
+  transition: transform 0.32s ease;
+  box-shadow: 0 -8px 28px rgba(0,0,0,0.4);
+}
+body.panel-collapsed #panelTab { transform: translate(-50%, 0); }
+#panelTab:active { transform: translate(-50%, 0) scale(0.97); }
+
+.sound-btn, .swipe-hint {
+  bottom: calc(var(--panel-h) + 18px);
+  transition: bottom 0.32s ease;
+}
+body.panel-collapsed .sound-btn,
+body.panel-collapsed .swipe-hint { bottom: 52px; }
+
+#emptyState { padding-bottom: 48px; }
+
+/* 橫式：控制介面壓縮成矮版，影片區維持全寬 */
+@media (orientation: landscape) and (max-height: 560px) {
+  #controlPanel {
+    padding: 6px 14px calc(8px + env(safe-area-inset-bottom));
+    gap: 6px;
+    max-height: 78dvh;
+    overflow-y: auto;
+  }
+  #panelHandle { padding: 0 0 2px; }
+  #nowPlaying {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    min-width: 0;
+  }
+  #nowTitle { flex: 1 1 auto; font-size: 15px; }
+  #nowMeta { flex: 0 0 auto; margin-top: 0; }
+  .progress-row { grid-template-columns: 40px 1fr 40px; }
+  #seekBar { height: 22px; }
+  .transport-row { gap: 16px; margin-top: -4px; }
+  .round-btn { width: 42px; height: 42px; font-size: 16px; }
+  .play-btn { width: 54px; height: 54px; font-size: 21px; }
+  .mode-row { max-width: 520px; margin: 0 auto; width: 100%; }
+  .mode-btn { padding: 7px 4px; }
+  .tool-row { justify-content: center; }
+  .tool-row button { padding: 8px 12px; }
+  .install-hint { display: none; }
+  .sheet { max-height: 92dvh; }
+  #emptyState h1 { font-size: 22px; }
+  .empty-icon { width: 56px; height: 56px; font-size: 22px; }
+}
+
+@media (min-width: 760px) {
+  #controlPanel { max-width: 860px; margin: 0 auto; }
+}

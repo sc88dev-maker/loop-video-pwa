@@ -36,8 +36,14 @@ function formatBytes(bytes) {
   return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${unit}`;
 }
 
+function shouldCollapsePanel(deltaY, elapsedMs) {
+  if (deltaY >= 70) return true;
+  const velocity = elapsedMs > 0 ? deltaY / elapsedMs : 0; // px/ms
+  return deltaY >= 28 && velocity >= 0.45;
+}
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { wrapIndex, nextIndexForMode, formatTime, formatBytes };
+  module.exports = { wrapIndex, nextIndexForMode, formatTime, formatBytes, shouldCollapsePanel };
 }
 
 /* ---------- 瀏覽器端 ---------- */
@@ -62,6 +68,7 @@ if (typeof document !== "undefined") {
     consecutiveErrors: 0,
     toastTimer: null,
     wakeLock: null,
+    panelCollapsed: false,
   };
   if (!["single", "playlist", "manual"].includes(state.mode)) state.mode = "playlist";
 
@@ -181,11 +188,100 @@ if (typeof document !== "undefined") {
     });
     swipeHint.classList.toggle("hidden", !(state.mode === "manual" && state.items.length > 1));
     renderPlaylist();
+    updatePanelHeight();
   }
 
   function modeLabel(mode) {
     return { single: "單支循環", playlist: "清單循環", manual: "手動滑動" }[mode] || mode;
   }
+
+  /* ----- 可收合控制介面 ----- */
+  const controlPanel = $("controlPanel");
+  const panelTab = $("panelTab");
+
+  function updatePanelHeight() {
+    requestAnimationFrame(() => {
+      const h = controlPanel.offsetHeight;
+      if (h > 0) document.documentElement.style.setProperty("--panel-h", `${h}px`);
+    });
+  }
+
+  function setPanelCollapsed(collapsed) {
+    state.panelCollapsed = collapsed;
+    document.body.classList.toggle("panel-collapsed", collapsed);
+    controlPanel.style.transform = "";
+    updatePanelHeight();
+  }
+
+  panelTab.addEventListener("click", () => setPanelCollapsed(false));
+
+  let panelDrag = null;
+  let suppressPanelClick = false;
+
+  controlPanel.addEventListener("touchstart", (event) => {
+    if (event.target === seekBar) return;
+    const t = event.changedTouches[0];
+    panelDrag = {
+      startX: t.clientX,
+      startY: t.clientY,
+      at: Date.now(),
+      active: false,
+      aborted: false,
+    };
+  }, { passive: true });
+
+  controlPanel.addEventListener("touchmove", (event) => {
+    if (!panelDrag || panelDrag.aborted) return;
+    const t = event.changedTouches[0];
+    const dx = t.clientX - panelDrag.startX;
+    const dy = t.clientY - panelDrag.startY;
+    if (!panelDrag.active) {
+      if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy)) {
+        panelDrag.aborted = true; // 橫向操作（工具列捲動等）不收合
+        return;
+      }
+      if (dy > 12 && dy > Math.abs(dx)) {
+        panelDrag.active = true;
+        controlPanel.classList.add("dragging");
+      } else {
+        return;
+      }
+    }
+    event.preventDefault();
+    controlPanel.style.transform = `translateY(${Math.max(0, dy)}px)`;
+  }, { passive: false });
+
+  function endPanelDrag(event) {
+    if (!panelDrag) return;
+    const wasActive = panelDrag.active;
+    const t = event.changedTouches && event.changedTouches[0];
+    const dy = t ? t.clientY - panelDrag.startY : 0;
+    const elapsed = Date.now() - panelDrag.at;
+    panelDrag = null;
+    controlPanel.classList.remove("dragging");
+    if (!wasActive) return;
+    suppressPanelClick = true;
+    setTimeout(() => { suppressPanelClick = false; }, 350);
+    if (shouldCollapsePanel(dy, elapsed)) {
+      setPanelCollapsed(true);
+    } else {
+      controlPanel.style.transform = "";
+    }
+  }
+  controlPanel.addEventListener("touchend", endPanelDrag, { passive: true });
+  controlPanel.addEventListener("touchcancel", endPanelDrag, { passive: true });
+  controlPanel.addEventListener("click", (event) => {
+    if (suppressPanelClick) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+
+  window.addEventListener("resize", updatePanelHeight);
+  window.addEventListener("orientationchange", () => {
+    setTimeout(updatePanelHeight, 120);
+    setTimeout(updatePanelHeight, 420);
+  });
 
   function renderPlaylist() {
     const list = $("playlistItems");
@@ -433,6 +529,11 @@ if (typeof document !== "undefined") {
     state.fitCover = !state.fitCover;
     localStorage.setItem("loop-video-fit", state.fitCover ? "cover" : "contain");
     render();
+    if (state.fitCover) {
+      // 填滿畫面時控制介面自動下滑收合，只留底部半圓 tab。
+      setPanelCollapsed(true);
+      showToast("已填滿畫面，點底部半圓按鈕可叫出控制介面。", 3000);
+    }
   });
 
   $("fullscreenBtn").addEventListener("click", () => {
