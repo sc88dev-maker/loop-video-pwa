@@ -911,6 +911,9 @@ if (typeof document !== "undefined") {
     await persistIfEnabled();
     if (state.currentIndex < 0) {
       playAt(firstNewIndex, { autoplay: true });
+      if (duplicates.length) {
+        showToast(`${duplicates.length} 支與清單中${duplicates.join("、")}重複，已拒絕加入。`, 6000);
+      }
     } else {
       render();
       showToast(`已加入 ${files.length} 支影片。`, 2600);
@@ -992,13 +995,17 @@ if (typeof document !== "undefined") {
       .filter(Boolean);
     let added = 0;
     let invalid = 0;
+    const duplicates = [];
     let firstNewIndex = -1;
     tokens.forEach((token) => {
       const parsed = parseLinkItem(token);
       if (!parsed) { invalid += 1; return; }
-      const exists = state.items.some((i) => i.kind === parsed.kind
+      const existingIndex = state.items.findIndex((i) => i.kind === parsed.kind
         && (parsed.videoId ? i.videoId === parsed.videoId : i.link === parsed.link));
-      if (exists) return;
+      if (existingIndex >= 0) {
+        duplicates.push(`第 ${existingIndex + 1} 支「${state.items[existingIndex].name}」`);
+        return;
+      }
       if (firstNewIndex < 0) firstNewIndex = state.items.length;
       state.items.push({
         kind: parsed.kind,
@@ -1016,15 +1023,22 @@ if (typeof document !== "undefined") {
       added += 1;
     });
     if (!added) {
-      showToast(invalid ? "沒有認出 YouTube 或 XVideos 影片連結。" : "這些連結已在播放清單中。", 5000);
+      if (duplicates.length) {
+        showToast(`拒絕加入：與播放清單中${duplicates.join("、")}網址重複。`, 6000);
+      } else {
+        showToast("沒有認出 YouTube 或 XVideos 影片連結。", 5000);
+      }
       return false;
     }
     saveLinks();
     if (state.currentIndex < 0) {
       playAt(firstNewIndex, { autoplay: true });
+      if (duplicates.length) {
+        showToast(`${duplicates.length} 支與清單中${duplicates.join("、")}重複，已拒絕加入。`, 6000);
+      }
     } else {
       render();
-      showToast(`已加入 ${added} 支連結影片${invalid ? `，${invalid} 個連結無法辨識` : ""}。`, 3600);
+      showToast(`已加入 ${added} 支連結影片${duplicates.length ? `；${duplicates.length} 支與清單中${duplicates.join("、")}重複，已拒絕加入` : ""}${invalid ? `，${invalid} 個連結無法辨識` : ""}。`, duplicates.length ? 6000 : 3600);
     }
     return true;
   }
