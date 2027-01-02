@@ -134,27 +134,59 @@ if (typeof document !== "undefined") {
     });
   }
 
-  async function idbReplaceAll(items) {
+  /* 增量保存（v11）：只寫新加入的影片、只刪已移除的，
+     排序只更新 localStorage 的順序清單，不重寫任何影片檔。
+     舊版保存的資料（同 DB、同 store）直接相容。 */
+  const ORDER_KEY = "loop-video-local-order";
+
+  function saveLocalOrder(items) {
+    try {
+      localStorage.setItem(ORDER_KEY, JSON.stringify(items.map((i) => i.id)));
+    } catch (_) { /* 順序保存失敗不影響播放，下次以舊 order 欄位還原 */ }
+  }
+
+  function savedLocalOrder() {
+    try {
+      const ids = JSON.parse(localStorage.getItem(ORDER_KEY) || "[]");
+      return Array.isArray(ids) ? ids : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function idbSyncLocal(items) {
+    saveLocalOrder(items);
     const db = await openDb();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, "readwrite");
-      const store = tx.objectStore(STORE);
-      store.clear();
-      items.forEach((item, order) => {
-        store.put({
-          id: item.id,
-          name: item.name,
-          size: item.size,
-          type: item.type,
-          order,
-          blob: item.blob,
-        });
-      });
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error("儲存被中斷"));
+    const existingIds = await new Promise((resolve, reject) => {
+      const req = db.transaction(STORE, "readonly").objectStore(STORE).getAllKeys();
+      req.onsuccess = () => resolve(new Set(req.result || []));
+      req.onerror = () => reject(req.error);
     });
+    const wantedIds = new Set(items.map((i) => i.id));
+    const toAdd = items.filter((i) => !existingIds.has(i.id));
+    const toDelete = [...existingIds].filter((id) => !wantedIds.has(id));
+    if (toAdd.length || toDelete.length) {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        const store = tx.objectStore(STORE);
+        toDelete.forEach((id) => store.delete(id));
+        toAdd.forEach((item) => {
+          store.put({
+            id: item.id,
+            name: item.name,
+            size: item.size,
+            type: item.type,
+            order: items.indexOf(item),
+            blob: item.blob,
+          });
+        });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error("儲存被中斷"));
+      });
+    }
     db.close();
+    return { added: toAdd.length, deleted: toDelete.length };
   }
 
   async function idbLoadAll() {
@@ -165,10 +197,18 @@ if (typeof document !== "undefined") {
       req.onerror = () => reject(req.error);
     });
     db.close();
+    const orderIds = savedLocalOrder();
+    if (orderIds.length) {
+      const rank = new Map(orderIds.map((id, idx) => [id, idx]));
+      rows.sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : orderIds.length + (a.order || 0))
+        - (rank.has(b.id) ? rank.get(b.id) : orderIds.length + (b.order || 0)));
+      return rows;
+    }
     return rows.sort((a, b) => a.order - b.order);
   }
 
   async function idbClear() {
+    try { localStorage.removeItem(ORDER_KEY); } catch (_) { /* 忽略 */ }
     const db = await openDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, "readwrite");
@@ -182,7 +222,7 @@ if (typeof document !== "undefined") {
   async function persistIfEnabled() {
     if (!state.persist) return;
     try {
-      await idbReplaceAll(state.items.filter((i) => i.kind === "local"));
+      await idbSyncLocal(state.items.filter((i) => i.kind === "local"));
       await updatePersistNote();
     } catch (err) {
       showToast(`保存到本機失敗：${err && err.message ? err.message : "容量可能不足"}。影片仍可本次播放。`);
@@ -845,7 +885,7 @@ if (typeof document !== "undefined") {
   }
 
   function exportLinks() {
-    const payload = JSON.stringify({ app: "loop-video-pwa", version: 10, exportedAt: new Date().toISOString(), links: linkRows() }, null, 2);
+    const payload = JSON.stringify({ app: "loop-video-pwa", version: 11, exportedAt: new Date().toISOString(), links: linkRows() }, null, 2);
     const blob = new Blob([payload], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
