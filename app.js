@@ -392,60 +392,98 @@ if (typeof document !== "undefined") {
     window.visualViewport.addEventListener("scroll", syncViewport);
   }
 
-  /* 長按播放清單項目拖曳排序（串流連結與本機影片皆可） */
+  /* 播放清單手勢：左滑刪除確認遮罩；長按進入排序模式（上移／下移／取消／確認） */
   let suppressPlaylistClick = false;
-  function attachDragReorder(li) {
-    let pressTimer = null;
-    let dragging = false;
-    let startY = 0;
+  let reorderDraft = null; // { selectedId, orderIds: [...] }
+  let deleteConfirmId = null;
+
+  function displayItems() {
+    if (!reorderDraft) return state.items;
+    const byId = new Map(state.items.map((i) => [i.id, i]));
+    return reorderDraft.orderIds.map((id) => byId.get(id)).filter(Boolean);
+  }
+
+  function renderPlaylistActions() {
+    const bar = document.querySelector(".playlist-actions");
+    if (!bar) return;
+    if (!reorderDraft) {
+      bar.innerHTML = "";
+      bar.append(...bar._normalButtons);
+      return;
+    }
+    bar.innerHTML = "";
+    const mk = (label, fn, cls) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      if (cls) b.className = cls;
+      b.addEventListener("click", fn);
+      return b;
+    };
+    const move = (delta) => {
+      const ids = reorderDraft.orderIds;
+      const at = ids.indexOf(reorderDraft.selectedId);
+      const to = at + delta;
+      if (at < 0 || to < 0 || to >= ids.length) return;
+      [ids[at], ids[to]] = [ids[to], ids[at]];
+      renderPlaylist();
+    };
+    bar.append(
+      mk("取消", () => { reorderDraft = null; render(); showToast("已取消排序變更。", 2000); }),
+      mk("上移", () => move(-1)),
+      mk("下移", () => move(1)),
+      mk("確認", () => {
+        const current = currentItem();
+        const orderIds = reorderDraft.orderIds;
+        state.items.sort((a, b) => orderIds.indexOf(a.id) - orderIds.indexOf(b.id));
+        state.currentIndex = current ? state.items.indexOf(current) : state.currentIndex;
+        reorderDraft = null;
+        saveLinks();
+        saveLocalOrder(state.items);
+        render();
+        showToast("已儲存播放順序。", 2200);
+      }, "primary"),
+    );
+  }
+
+  function attachRowGestures(li, item) {
+    let startX = 0, startY = 0, pressTimer = null, longPressed = false;
     li.addEventListener("pointerdown", (event) => {
       if (event.target.closest("button")) return;
-      startY = event.clientY;
+      startX = event.clientX; startY = event.clientY; longPressed = false;
       pressTimer = setTimeout(() => {
-        dragging = true;
+        longPressed = true;
         suppressPlaylistClick = true;
-        li.classList.add("dragging");
-        li.style.touchAction = "none";
-        try { li.setPointerCapture(event.pointerId); } catch (_) {}
+        if (!reorderDraft) {
+          reorderDraft = { selectedId: item.id, orderIds: state.items.map((i) => i.id) };
+        } else {
+          reorderDraft.selectedId = item.id;
+        }
         if (navigator.vibrate) navigator.vibrate(15);
-      }, 380);
+        render();
+        setTimeout(() => { suppressPlaylistClick = false; }, 400);
+      }, 450);
     });
     li.addEventListener("pointermove", (event) => {
-      if (!dragging) {
-        if (pressTimer && Math.abs(event.clientY - startY) > 12) {
-          clearTimeout(pressTimer);
-          pressTimer = null;
-        }
-        return;
+      if (pressTimer && (Math.abs(event.clientX - startX) > 14 || Math.abs(event.clientY - startY) > 14)) {
+        clearTimeout(pressTimer); pressTimer = null;
       }
-      event.preventDefault();
-      const list = $("playlistItems");
-      const siblings = [...list.querySelectorAll(".playlist-item:not(.dragging)")];
-      const after = siblings.find((row) => {
-        const rect = row.getBoundingClientRect();
-        return event.clientY < rect.top + rect.height / 2;
-      });
-      if (after) list.insertBefore(li, after);
-      else list.appendChild(li);
     });
-    const finish = () => {
+    li.addEventListener("pointerup", (event) => {
       if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
-      if (!dragging) return;
-      dragging = false;
-      li.classList.remove("dragging");
-      li.style.touchAction = "";
-      const current = currentItem();
-      const orderIds = [...$("playlistItems").querySelectorAll(".playlist-item")].map((row) => row.dataset.itemId);
-      state.items.sort((a, b) => orderIds.indexOf(a.id) - orderIds.indexOf(b.id));
-      state.currentIndex = current ? state.items.indexOf(current) : state.currentIndex;
-      saveLinks();
-      saveLocalOrder(state.items);
-      render();
-      showToast("已更新播放順序。", 2000);
-      setTimeout(() => { suppressPlaylistClick = false; }, 350);
-    };
-    li.addEventListener("pointerup", finish);
-    li.addEventListener("pointercancel", finish);
+      if (longPressed || reorderDraft) return;
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      if (dx < -55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        suppressPlaylistClick = true;
+        deleteConfirmId = item.id;
+        renderPlaylist();
+        setTimeout(() => { suppressPlaylistClick = false; }, 400);
+      }
+    });
+    li.addEventListener("pointercancel", () => {
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+    });
   }
 
   function renderPlaylist() {
@@ -461,15 +499,18 @@ if (typeof document !== "undefined") {
       list.appendChild(li);
       return;
     }
-    state.items.forEach((item, index) => {
+    displayItems().forEach((item, index) => {
       const li = document.createElement("li");
-      li.className = "playlist-item" + (index === state.currentIndex ? " current" : "");
+      const realIndex = state.items.indexOf(item);
+      li.className = "playlist-item"
+        + (realIndex === state.currentIndex ? " current" : "")
+        + (reorderDraft && reorderDraft.selectedId === item.id ? " reorder-selected" : "");
       li.dataset.itemId = item.id;
-      attachDragReorder(li);
+      attachRowGestures(li, item);
 
       const indexEl = document.createElement("div");
       indexEl.className = "index";
-      indexEl.textContent = index === state.currentIndex && isPlaying() ? "▶" : String(index + 1);
+      indexEl.textContent = realIndex === state.currentIndex && isPlaying() ? "▶" : String(index + 1);
 
       const main = document.createElement("div");
       const name = document.createElement("div");
@@ -485,7 +526,8 @@ if (typeof document !== "undefined") {
       main.append(name, meta);
       main.addEventListener("click", () => {
         if (suppressPlaylistClick) return;
-        playAt(index, { autoplay: true });
+        if (reorderDraft) return;
+        playAt(realIndex, { autoplay: true });
         $("playlistSheet").classList.add("hidden");
       });
 
@@ -511,17 +553,37 @@ if (typeof document !== "undefined") {
         li._editBtn = edit;
       }
 
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "remove-btn";
-      remove.textContent = "移除";
-      remove.addEventListener("click", () => removeAt(index));
 
       li.append(indexEl, main);
       if (li._editBtn) li.appendChild(li._editBtn);
-      li.appendChild(remove);
+      if (deleteConfirmId === item.id) {
+        const overlay = document.createElement("div");
+        overlay.className = "delete-overlay";
+        const label = document.createElement("span");
+        label.textContent = "刪除這支？";
+        const confirmBtn = document.createElement("button");
+        confirmBtn.type = "button";
+        confirmBtn.className = "danger solid";
+        confirmBtn.textContent = "確認刪除";
+        confirmBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          deleteConfirmId = null;
+          removeAt(state.items.indexOf(item));
+        });
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.textContent = "取消";
+        cancelBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          deleteConfirmId = null;
+          renderPlaylist();
+        });
+        overlay.append(label, confirmBtn, cancelBtn);
+        li.appendChild(overlay);
+      }
       list.appendChild(li);
     });
+    renderPlaylistActions();
   }
 
   /* ----- 播放核心（本機／YouTube／XVideos） ----- */
@@ -1137,6 +1199,8 @@ if (typeof document !== "undefined") {
     await updatePersistNote();
     renderPlaylist();
   });
+  document.querySelector(".playlist-actions")._normalButtons =
+    [...document.querySelector(".playlist-actions").children];
   $("exportLinksBtn").addEventListener("click", exportLinks);
   $("importLinksBtn").addEventListener("click", () => $("linkBackupInput").click());
   $("linkBackupInput").addEventListener("change", async () => {
