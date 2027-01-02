@@ -489,3 +489,7 @@ body.panel-collapsed .swipe-hint { bottom: 52px; }
   margin: 12px 0;
 }
 #linkSheet .primary-btn { width: 100%; }
+
+.edit-btn { flex: 0 0 auto; align-self: center; }
+.playlist-item.dragging { opacity: .85; box-shadow: 0 8px 24px rgba(0,0,0,.45); background: rgba(255,138,0,.18); }
+.playlist-item { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }

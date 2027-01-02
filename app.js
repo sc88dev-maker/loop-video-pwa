@@ -392,6 +392,62 @@ if (typeof document !== "undefined") {
     window.visualViewport.addEventListener("scroll", syncViewport);
   }
 
+  /* 長按播放清單項目拖曳排序（串流連結與本機影片皆可） */
+  let suppressPlaylistClick = false;
+  function attachDragReorder(li) {
+    let pressTimer = null;
+    let dragging = false;
+    let startY = 0;
+    li.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("button")) return;
+      startY = event.clientY;
+      pressTimer = setTimeout(() => {
+        dragging = true;
+        suppressPlaylistClick = true;
+        li.classList.add("dragging");
+        li.style.touchAction = "none";
+        try { li.setPointerCapture(event.pointerId); } catch (_) {}
+        if (navigator.vibrate) navigator.vibrate(15);
+      }, 380);
+    });
+    li.addEventListener("pointermove", (event) => {
+      if (!dragging) {
+        if (pressTimer && Math.abs(event.clientY - startY) > 12) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+        return;
+      }
+      event.preventDefault();
+      const list = $("playlistItems");
+      const siblings = [...list.querySelectorAll(".playlist-item:not(.dragging)")];
+      const after = siblings.find((row) => {
+        const rect = row.getBoundingClientRect();
+        return event.clientY < rect.top + rect.height / 2;
+      });
+      if (after) list.insertBefore(li, after);
+      else list.appendChild(li);
+    });
+    const finish = () => {
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+      if (!dragging) return;
+      dragging = false;
+      li.classList.remove("dragging");
+      li.style.touchAction = "";
+      const current = currentItem();
+      const orderIds = [...$("playlistItems").querySelectorAll(".playlist-item")].map((row) => row.dataset.itemId);
+      state.items.sort((a, b) => orderIds.indexOf(a.id) - orderIds.indexOf(b.id));
+      state.currentIndex = current ? state.items.indexOf(current) : state.currentIndex;
+      saveLinks();
+      saveLocalOrder(state.items);
+      render();
+      showToast("已更新播放順序。", 2000);
+      setTimeout(() => { suppressPlaylistClick = false; }, 350);
+    };
+    li.addEventListener("pointerup", finish);
+    li.addEventListener("pointercancel", finish);
+  }
+
   function renderPlaylist() {
     const list = $("playlistItems");
     $("playlistSummary").textContent = state.items.length
@@ -408,6 +464,8 @@ if (typeof document !== "undefined") {
     state.items.forEach((item, index) => {
       const li = document.createElement("li");
       li.className = "playlist-item" + (index === state.currentIndex ? " current" : "");
+      li.dataset.itemId = item.id;
+      attachDragReorder(li);
 
       const indexEl = document.createElement("div");
       indexEl.className = "index";
@@ -426,9 +484,32 @@ if (typeof document !== "undefined") {
       ].filter(Boolean).join("・");
       main.append(name, meta);
       main.addEventListener("click", () => {
+        if (suppressPlaylistClick) return;
         playAt(index, { autoplay: true });
         $("playlistSheet").classList.add("hidden");
       });
+
+      if (item.kind !== "local") {
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "edit-btn";
+        edit.textContent = "改名";
+        edit.setAttribute("aria-label", `編輯顯示名稱：${item.name}`);
+        edit.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const next = window.prompt("編輯顯示名稱", item.name);
+          if (next === null) return;
+          const trimmed = next.trim();
+          if (!trimmed) { showToast("名稱不能是空白。", 2600); return; }
+          item.name = trimmed;
+          item.customName = true;
+          saveLinks();
+          render();
+          showToast("已更新顯示名稱。", 2200);
+        });
+        li.dataset.hasEdit = "1";
+        li._editBtn = edit;
+      }
 
       const remove = document.createElement("button");
       remove.type = "button";
@@ -436,7 +517,9 @@ if (typeof document !== "undefined") {
       remove.textContent = "移除";
       remove.addEventListener("click", () => removeAt(index));
 
-      li.append(indexEl, main, remove);
+      li.append(indexEl, main);
+      if (li._editBtn) li.appendChild(li._editBtn);
+      li.appendChild(remove);
       list.appendChild(li);
     });
   }
@@ -517,7 +600,7 @@ if (typeof document !== "undefined") {
                 state.playing = true;
                 state.consecutiveErrors = 0;
                 const data = state.ytPlayer.getVideoData && state.ytPlayer.getVideoData();
-                if (data && data.title) item.name = data.title;
+                if (data && data.title && !item.customName) { item.name = data.title; saveLinks(); }
                 item.duration = state.ytPlayer.getDuration() || item.duration;
                 requestWakeLock();
               } else if (event.data === window.YT.PlayerState.PAUSED) {
@@ -778,7 +861,7 @@ if (typeof document !== "undefined") {
   function linkRows() {
     return state.items
       .filter((i) => i.kind !== "local")
-      .map((i, order) => ({ id: i.id, kind: i.kind, videoId: i.videoId || null, link: i.link, name: i.name, order }));
+      .map((i, order) => ({ id: i.id, kind: i.kind, videoId: i.videoId || null, link: i.link, name: i.name, customName: !!i.customName, order }));
   }
 
   async function saveLinks() {
@@ -809,7 +892,7 @@ if (typeof document !== "undefined") {
       .map((r) => ({
         kind: r.kind,
         id: `link-${r.kind}-${r.videoId || r.link}`,
-        name: r.name || (r.kind === "youtube" ? "YouTube 影片" : "XVideos 影片"),
+        name: r.name || (r.kind === "youtube" ? "YouTube 影片" : "XVideos 影片"), customName: !!r.customName,
         size: 0,
         type: "",
         blob: null,
